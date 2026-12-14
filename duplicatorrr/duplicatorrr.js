@@ -363,6 +363,28 @@
     return jobs;
   }
 
+  // resolves when Stash's job `id` has left the queue: "stopped" when it was stopped on the way
+  async function jobEnds(id) {
+    let stopped = false;
+    for (;;) {
+      const { jobQueue } = await gql("{ jobQueue { id status } }");
+      const job = (jobQueue || []).find((j) => String(j.id) === String(id));
+      if (!job) return stopped ? "stopped" : "done";
+      stopped = stopped || ["STOPPING", "CANCELLED"].includes(job.status);
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+  }
+
+  // a Run in progress, with how long so far
+  function Waiting({ since }) {
+    const [now, setNow] = React.useState(Date.now());
+    React.useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+    const seconds = Math.round((now - since) / 1000);
+    return h(Card, { className: "dupr-card mt-2" },
+      h(Row, { name: "Finding duplicates…", value: clock(seconds) },
+        Loading && h(Loading, { inline: true, small: true })));
+  }
+
   function Tasks({ jobs }) {
     if (!jobs.length) return null;
     return h(React.Fragment, null,
@@ -403,6 +425,7 @@
     const page = useAccent();
     const [scope, setScope] = React.useState(null);  // what to compare: what StashNet's index holds, at first
     const [indexed, setIndexed] = React.useState(null);  // StashNet's search.types: only those can be compared
+    const [canTask, setCanTask] = React.useState(false);  // StashNet has the Find duplicates task (0.26 and later)
     const [state, setState] = React.useState({});  // nothing is looked for until Run is pressed
 
     const [settings, setSettings] = React.useState({ moveTags: true, moveCounts: true, deleteFiles: false });
@@ -423,6 +446,7 @@
         const types = (Array.isArray(health.search?.types) ? health.search.types : TYPES).filter((t) => TYPES.includes(t));
         setIndexed(types);
         setScope(types);
+        setCanTask((health.capabilities || []).includes("find_duplicates"));
       })().catch((e) => setState({ error: e.message }));
     }, []);
     const [done, setDone] = React.useState(new Set());
@@ -433,11 +457,17 @@
         setState({ error: "Nothing to compare: choose Images or Scenes. Markers only show where a video comes from." });
         return;
       }
-      setState({ loading: true });
+      setState({ loading: true, since: Date.now() });
       setDone(new Set());
       setIndexChanged(false);
       const of = scope.filter((t) => t !== "marker");
       try {
+        // the slow part as StashNet's Find duplicates task, so Stash's task list shows it; the call then answers fast
+        if (canTask) {
+          const { runPluginTask: job } = await gql("mutation($a: Map) { runPluginTask(plugin_id: \"stashnet\", task_name: \"Find duplicates\", args_map: $a) }",
+            { a: { of, against: scope } });
+          if (await jobEnds(job) === "stopped") { setState({}); toast.success("Stopped"); return; }
+        }
         const answer = await stashnet({ mode: "duplicates", of, against: scope });
         if (answer?.problem) throw new Error(`StashNet: ${answer.problem}`);
         const groups = cleanGroups(answer, scope);
@@ -518,7 +548,7 @@
           }, label)))),
         h(Row, { name: state.groups ? (stale ? (indexChanged ? "StashNet's index has changed" : "Look in has changed") : "Looked for duplicates") : "Look for duplicates",
           sub: state.groups ? (stale ? "Run again to see what's there now." : "Run again after StashNet has indexed what's new.")
-            : "Asks StashNet once. The first time after an update can take a minute or two." },
+            : "Asks StashNet which videos are the same." },
           h(Button, { variant: "primary", disabled: !scope || state.loading, onClick: run },
             state.loading ? "Running…" : state.groups ? "Run again" : "Run"))),
 
@@ -539,7 +569,7 @@
         state.groups && h("span", { className: "text-muted" }, `${groups.length} to review`),
         copies > 0 && h(Button, { variant: "secondary", size: "sm", className: "ml-auto", onClick: () => setConfirm(true) }, `Remove all ${copies} copies…`)),
 
-      state.loading && h("div", { className: "py-4" }, Loading ? h(Loading, { message: "Asking StashNet…" }) : "Asking StashNet…"),
+      state.loading && h(Waiting, { since: state.since }),
       state.error && h(Card, { className: "dupr-card" }, h(Row, { name: "StashNet couldn't answer", sub: state.error })),
       !state.groups && !state.loading && !state.error && h("p", { className: "text-muted mt-3" }, "Press Run to look for duplicates."),
       state.groups && !groups.length && h("p", { className: "text-muted mt-3" }, "Nothing left to review."),
