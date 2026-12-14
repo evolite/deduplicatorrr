@@ -1,0 +1,74 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: main
+
+      - name: Parse version
+        id: ver
+        run: echo "version=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
+
+      - name: Check
+        run: node --check duplicatorrr/duplicatorrr.js
+
+      - name: Bump version
+        run: |
+          VERSION="${{ steps.ver.outputs.version }}"
+          sed -i "s/^version: .*/version: $VERSION/" duplicatorrr/duplicatorrr.yml
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git add duplicatorrr/duplicatorrr.yml
+          git diff --staged --quiet || git commit -m "chore(release): bump version to $VERSION"
+          git push origin HEAD:main
+
+      - name: Create zip
+        id: zip
+        run: |
+          python3 -c "
+          import zipfile, os
+          with zipfile.ZipFile('duplicatorrr.zip', 'w', zipfile.ZIP_DEFLATED) as zf:
+              for f in sorted(os.listdir('duplicatorrr')):
+                  zf.write(os.path.join('duplicatorrr', f))
+          "
+          echo "hash=$(sha256sum duplicatorrr.zip | cut -d' ' -f1)" >> $GITHUB_OUTPUT
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete "$GITHUB_REF_NAME" --yes 2>/dev/null || true
+          gh release create "$GITHUB_REF_NAME" duplicatorrr.zip --title "$GITHUB_REF_NAME" --generate-notes
+
+      - name: Update pages index
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          HASH: ${{ steps.zip.outputs.hash }}
+          TAG: ${{ github.ref_name }}
+          CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
+          PLUGIN_ID: duplicatorrr
+          PLUGIN_NAME: Duplicatorrr
+          PLUGIN_DESCRIPTION: Finds what's in your library more than once with StashNet, and removes the extra copies after you confirm (needs StashNet)
+        run: |
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config --global user.name "github-actions[bot]"
+          git clone "https://surging9143:${CODEBERG_TOKEN}@codeberg.org/surging9143/pages.git" /tmp/pages
+          export DATE=$(date +"%Y-%m-%d %H:%M:%S")
+          export URL="https://github.com/evolite/duplicatorrr/releases/download/${TAG}/duplicatorrr.zip"
+          python3 .github/update_pages.py
+          cd /tmp/pages
+          git add index.yml
+          git diff --staged --quiet || git commit -m "Update duplicatorrr to v${VERSION}"
+          git push
