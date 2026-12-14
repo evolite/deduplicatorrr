@@ -381,8 +381,7 @@
     React.useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
     const seconds = Math.round((now - since) / 1000);
     return h(Card, { className: "dupr-card mt-2" },
-      h(Row, { name: "Finding duplicates…", value: clock(seconds) },
-        Loading && h(Loading, { inline: true, small: true })));
+      h(Row, { name: "Finding duplicates…", value: clock(seconds) }));
   }
 
   function Tasks({ jobs }) {
