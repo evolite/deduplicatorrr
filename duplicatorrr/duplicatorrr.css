@@ -20,6 +20,8 @@
 .dupr-feature.open { border-color: var(--dupes-accent, #8b5cf6); }
 .dupr-feature-name { font-weight: 600; flex: 0 0 auto; }
 .dupr-feature-choice { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dupr-progress { height: 4px; margin: 0.3rem 0; }
+.dupr-tasks-link { padding: 0.4rem 0; }
 .dupr-state { display: inline-flex; font-size: 1.15rem; line-height: 1; }
 .dupes-groups-head { display: flex; align-items: baseline; gap: 0.75rem; margin-bottom: 0.25rem; }
 .dupes-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 0.75rem; padding: 0.75rem 0; }

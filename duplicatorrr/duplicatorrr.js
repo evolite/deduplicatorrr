@@ -336,6 +336,53 @@
 
   const SCOPES = [["image", "Images"], ["scene", "Scenes"], ["marker", "Markers"]];
 
+  // Stash's task queue, as Settings → Tasks shows it, while something is queued or running: asked every few seconds
+  // (a small query), more often while a task runs. `onFinished` hears of each task that ended.
+  function useJobs(onFinished) {
+    const [jobs, setJobs] = React.useState([]);
+    const seen = React.useRef(new Map());
+    const heard = React.useRef(onFinished);
+    heard.current = onFinished;
+    React.useEffect(() => {
+      let alive = true, timer;
+      const next = async () => {
+        try {
+          const { jobQueue } = await gql("{ jobQueue { id status description progress subTasks } }");
+          if (!alive) return;
+          const now = jobQueue || [];
+          const ids = new Set(now.map((j) => j.id));
+          seen.current.forEach((description, id) => { if (!ids.has(id)) heard.current(description); });
+          seen.current = new Map(now.map((j) => [j.id, j.description]));
+          setJobs(now);
+        } catch { /* Stash is busy: try again */ }
+        if (alive) timer = setTimeout(next, seen.current.size ? 2000 : 5000);
+      };
+      void next();
+      return () => { alive = false; clearTimeout(timer); };
+    }, []);
+    return jobs;
+  }
+
+  function Tasks({ jobs }) {
+    if (!jobs.length) return null;
+    return h(React.Fragment, null,
+      h("h6", { className: "text-muted mt-3" }, "Tasks"),
+      h(Card, { className: "dupr-card" },
+        jobs.map((job) => {
+          const percent = job.progress == null ? null : Math.round(job.progress * 100);
+          return h(Row, {
+            key: job.id, name: String(job.description).replace("Running plugin task: ", ""),
+            sub: h(React.Fragment, null,
+              percent != null && h(BS.ProgressBar, { now: percent, className: "dupr-progress", "aria-hidden": true }),
+              (job.subTasks || []).slice(-1).join("") || (job.status === "READY" ? "Waiting" : null)),
+            value: job.status === "STOPPING" ? "Stopping…" : percent != null ? `${percent}%` : job.status === "READY" ? "Queued" : "Running",
+          }, job.status !== "STOPPING" && h(Button, { size: "sm", variant: "secondary",
+            onClick: () => gql("mutation($id: ID!) { stopJob(job_id: $id) }", { id: job.id }).catch(() => {}) }, "Stop"));
+        }),
+        h("div", { className: "small text-muted dupr-tasks-link" },
+          h(Link, { to: "/settings?tab=tasks" }, "All tasks and their log in Settings → Tasks"))));
+  }
+
   // the theme's accent: the colour it gives Stash's primary buttons, for the keep tile and its badge
   function useAccent() {
     const page = React.useRef(null);
@@ -356,7 +403,7 @@
     const page = useAccent();
     const [scope, setScope] = React.useState(null);  // what to compare: what StashNet's index holds, at first
     const [indexed, setIndexed] = React.useState(null);  // StashNet's search.types: only those can be compared
-    const [state, setState] = React.useState({ loading: true });
+    const [state, setState] = React.useState({});  // nothing is looked for until Run is pressed
 
     const [settings, setSettings] = React.useState({ moveTags: true, moveCounts: true, deleteFiles: false });
     const [apart, setApart] = React.useState(new Set());
@@ -366,6 +413,10 @@
         if (!health || !(health.api >= 2) || !(health.capabilities || []).includes("duplicates")) {
           throw new Error("Needs StashNet with its duplicates call (API 2 or later), and Visual search on.");
         }
+        // duplicates come from StashNet's search index: Visual search must be on, and working
+        if (health.features?.search === false) throw new Error("StashNet's Visual search is off: turn it on under StashNet → Features → Visual search, and run Update index.");
+        if (health.search?.problem) throw new Error(`StashNet's search index isn't usable (${health.search.problem}): see the StashNet page.`);
+        if (!health.search?.pictures) throw new Error("StashNet's search index is empty: run Update index on the StashNet page first.");
         const saved = await loadSaved();
         setSettings((s) => ({ ...s, ...saved.options }));
         setApart(saved.apart);
@@ -377,16 +428,16 @@
     const [done, setDone] = React.useState(new Set());
     const [confirm, setConfirm] = React.useState(false);
 
-    React.useEffect(() => {
-      if (!scope) return undefined;
-      let live = true;
+    async function run() {
       if (!scope.some((t) => t !== "marker")) {  // markers are only compared with videos
-        setState({ error: "Nothing to compare: StashNet's Visual search indexes no scenes or images. Choose them under StashNet → Features → Visual search → Index." });
-        return undefined;
+        setState({ error: "Nothing to compare: choose Images or Scenes. Markers only show where a video comes from." });
+        return;
       }
       setState({ loading: true });
+      setDone(new Set());
+      setIndexChanged(false);
       const of = scope.filter((t) => t !== "marker");
-      (async () => {
+      try {
         const answer = await stashnet({ mode: "duplicates", of, against: scope });
         if (answer?.problem) throw new Error(`StashNet: ${answer.problem}`);
         const groups = cleanGroups(answer, scope);
@@ -396,10 +447,15 @@
         const found = groups.map((g) => ({ ...g, keep: there(g.keep) ? g.keep : null, copies: g.copies.filter(there),
           cuts: g.cuts.filter(there), markers: g.markers.filter(there) }))
           .filter((g) => (g.keep && g.copies.length + g.cuts.length + g.markers.length) || (!g.keep && g.markers.length > 1));
-        if (live) setState({ groups: found, items });
-      })().catch((e) => live && setState({ error: e.message }));
-      return () => { live = false; };
-    }, [scope?.join()]);
+        setState({ groups: found, items, scope: scope.join() });
+      } catch (e) {
+        setState({ error: e.message });
+      }
+    }
+    // StashNet's index changed while the page was open: what Run found may be out of date
+    const [indexChanged, setIndexChanged] = React.useState(false);
+    const jobs = useJobs((description) => { if (/Update search index/i.test(description)) setIndexChanged(true); });
+    const stale = state.groups && (state.scope !== scope?.join() || indexChanged);
 
     const shown = withoutApart(state.groups || [], apart);
     const groups = shown.filter((g) => !done.has(groupKey(g)));
@@ -449,7 +505,7 @@
           h("div", { key: role, className: "dupr-row" },
             h("div", null, h(RoleBadge, { role })),
             h("div", { className: "small text-muted" }, ROLES[role][2]),
-            h("div", { className: "dupr-value" }, state.groups ? n : "…"),
+            h("div", { className: "dupr-value" }, state.groups ? n : "–"),
             h("div")))),
 
       h("h6", { className: "text-muted mt-3" }, "Compare", h(Help, { about: "what is compared" })),
@@ -459,7 +515,14 @@
             disabled: !indexed?.includes(type), title: indexed && !indexed.includes(type) ? "Not in StashNet's index: add it under StashNet → Features → Visual search → Index" : undefined,
             key: type, size: "sm", variant: scope?.includes(type) ? "primary" : "secondary", "aria-pressed": !!scope?.includes(type),
             onClick: () => scope && setScope(scope.includes(type) ? scope.filter((t) => t !== type) : [...scope, type]),
-          }, label))))),
+          }, label)))),
+        h(Row, { name: state.groups ? (stale ? (indexChanged ? "StashNet's index has changed" : "Look in has changed") : "Looked for duplicates") : "Look for duplicates",
+          sub: state.groups ? (stale ? "Run again to see what's there now." : "Run again after StashNet has indexed what's new.")
+            : "Asks StashNet once. The first time after an update can take a minute or two." },
+          h(Button, { variant: "primary", disabled: !scope || state.loading, onClick: run },
+            state.loading ? "Running…" : state.groups ? "Run again" : "Run"))),
+
+      h(Tasks, { jobs }),
 
       h(Fold, {
         name: "When a copy is removed", badge: h("span", { className: "dupr-state" }, icon(SOLID.faGear || SOLID.faCog)),
@@ -478,6 +541,7 @@
 
       state.loading && h("div", { className: "py-4" }, Loading ? h(Loading, { message: "Asking StashNet…" }) : "Asking StashNet…"),
       state.error && h(Card, { className: "dupr-card" }, h(Row, { name: "StashNet couldn't answer", sub: state.error })),
+      !state.groups && !state.loading && !state.error && h("p", { className: "text-muted mt-3" }, "Press Run to look for duplicates."),
       state.groups && !groups.length && h("p", { className: "text-muted mt-3" }, "Nothing left to review."),
       removing && h("div", { className: "py-2 text-muted" }, `Removing… ${removing}`),
       groups.map((g) => h(Group, { key: groupKey(g), index: groupKey(g), group: g, items: state.items, settings, onDone: finish, onApart: markApart })),
