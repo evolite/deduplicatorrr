@@ -1,0 +1,43 @@
+/* Duplicatorrr's own layout: it doesn't rely on another plugin's styles. Colours and fonts come from Stash and the
+   user's theme. */
+.dupr-page { max-width: 1180px; padding-bottom: 2rem; }
+.dupr-title { display: flex; gap: 1rem; align-items: baseline; justify-content: space-between; }
+.dupr-version { font-size: 0.55em; font-weight: normal; }
+.dupr-links { display: flex; gap: 1rem; }
+.dupr-card { display: block; padding: 0.25rem 0.9rem; margin-bottom: 0.5rem; margin-left: 0; margin-right: 0; }
+.dupr-card > * + * { border-top: 1px solid rgba(128, 128, 128, 0.25); }
+.dupr-row { display: grid; grid-template-columns: 3rem minmax(0, 1fr) auto auto; gap: 0.6rem; align-items: center;
+  padding: 0.5rem 0; overflow-wrap: anywhere; }
+.dupr-row-bare { grid-template-columns: minmax(0, 1fr) auto auto; }
+.dupr-value { text-align: right; font-variant-numeric: tabular-nums; }
+.dupr-actions { display: flex; gap: 0.4rem; }
+.dupr-actions .btn { white-space: nowrap; }
+.dupr-fold { margin: 0.75rem 0 0.5rem; }
+.dupr-feature { display: flex; gap: 0.6rem; align-items: center; width: 100%; text-align: left; padding: 0.6rem 0.9rem;
+  border-radius: 0.75rem; border: 1px solid rgba(128, 128, 128, 0.3); background: var(--card, rgba(128, 128, 128, 0.06));
+  color: inherit; cursor: pointer; }
+.dupr-feature:hover, .dupr-feature.open { background: rgba(128, 128, 128, 0.12); }
+.dupr-feature.open { border-color: var(--dupes-accent, #8b5cf6); }
+.dupr-feature-name { font-weight: 600; flex: 0 0 auto; }
+.dupr-feature-choice { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dupr-state { display: inline-flex; font-size: 1.15rem; line-height: 1; }
+.dupes-groups-head { display: flex; align-items: baseline; gap: 0.75rem; margin-bottom: 0.25rem; }
+.dupes-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 0.75rem; padding: 0.75rem 0; }
+.dupr-card > .dupes-tiles + * { border-top: 0; }
+.dupes-tile { display: flex; flex-direction: column; border: 1px solid rgba(128, 128, 128, 0.3); border-radius: 0.5rem;
+  overflow: hidden; background: rgba(128, 128, 128, 0.06); }
+.dupes-tile.keep { border-color: var(--dupes-accent, #8b5cf6); box-shadow: 0 0 0 1px var(--dupes-accent, #8b5cf6); }
+.dupes-keep-badge { background: var(--dupes-accent, #8b5cf6); color: #fff; }
+.dupes-thumb { position: relative; aspect-ratio: 16 / 9; background: rgba(0, 0, 0, 0.35); }
+.dupes-thumb { overflow: hidden; }
+.dupes-thumb img, .dupes-thumb video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.dupes-role { position: absolute; left: 0.4rem; top: 0.4rem; z-index: 1; }
+.dupes-tile-body { padding: 0.6rem 0.75rem 0.75rem; display: flex; flex-direction: column; gap: 0.2rem; min-width: 0; }
+.dupes-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dupes-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.1rem 0.75rem; margin: 0.4rem 0 0; font-size: 0.875rem; }
+.dupes-facts dt { font-weight: normal; }
+.dupes-facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.dupes-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dupes-group-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding: 0.75rem 0; }
+/* the legend: a badge, what it means, how many */
+.dupes-legend .dupr-row { grid-template-columns: 4rem minmax(0, 1fr) auto 0; }

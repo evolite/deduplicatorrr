@@ -1,0 +1,510 @@
+// Duplicatorrr: reviews the groups StashNet's duplicates mode finds, and removes the extra copies. StashNet only
+// finds them and never changes the library; every change is made here, with Stash's own GraphQL.
+// It trusts nothing it's told: StashNet's answer is checked against Stash before anything changes, and only Stash's
+// own GraphQL makes the changes.
+(function () {
+  const api = window.PluginApi;
+  if (!api) return;
+  const React = api.React;
+  const h = React.createElement;
+  const { Link } = api.libraries.ReactRouterDOM;
+  const BS = api.libraries.Bootstrap;
+  const { Button, ButtonGroup, Card, Form, Modal } = BS;
+  const NO_TOAST = { success: () => {}, error: (e) => console.error(e) };
+  const useToast = () => (api.hooks?.useToast ? api.hooks.useToast() : NO_TOAST);
+
+  const PATH = "/plugins/duplicatorrr";
+  const STASHNET = "/plugins/stashnet";
+  const DOCS = "https://evolite.github.io/stashnet/features/duplicate-clips/";
+  const PLUGIN = "duplicatorrr";
+  const SAME_LENGTH = 0.1;  // a copy is within 10 % of the keep's length: checked here too, not taken from StashNet
+  const CUT_TAG = "Duplicate cut";  // a marker needs a primary tag: where a cut starts gets this one
+
+  const Icon = api.components?.Icon || api.libraries?.ReactFontAwesome?.FontAwesomeIcon;
+  const SOLID = api.libraries?.FontAwesomeSolid || {}, REGULAR = api.libraries?.FontAwesomeRegular || {};
+  const Loading = api.components?.LoadingIndicator;
+  const icon = (i, props) => (Icon && i ? h(Icon, { icon: i, fixedWidth: true, ...props }) : null);
+
+  async function gql(query, variables) {
+    const response = await fetch(new URL("graphql", document.baseURI), {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query, variables }),
+    });
+    const body = await response.json();
+    if (body.errors) throw new Error(body.errors[0].message);
+    return body.data;
+  }
+  const stashnet = async (args) => {
+    const data = await gql("mutation($a: Map) { runPluginOperation(plugin_id: \"stashnet\", args: $a) }", { a: args });
+    return data.runPluginOperation;
+  };
+
+  // what each item looks like, from Stash: one query per type
+  const FIELDS = {
+    image: ["findImages", "images", "id title rating100 o_counter studio { id } tags { id } performers { id } paths { thumbnail preview } visual_files { __typename ... on VideoFile { id path duration width height bit_rate size } ... on ImageFile { id path width height size } }"],
+    scene: ["findScenes", "scenes", "id title rating100 o_counter play_count studio { id } tags { id } performers { id } scene_markers { seconds } paths { screenshot preview } files { id path duration width height bit_rate size }"],
+    marker: ["findSceneMarkers", "scene_markers", "id title seconds end_seconds screenshot preview primary_tag { name } scene { id title files { duration width height } }"],
+  };
+  async function details(refs) {
+    const ids = {};
+    refs.forEach((r) => (ids[r.type] ||= new Set()).add(r.id));
+    const out = {};
+    await Promise.all(Object.entries(ids).map(async ([type, set]) => {
+      const [query, list, fields] = FIELDS[type];
+      const data = await gql(`query($i: [ID!]) { ${query}(ids: $i, filter: { per_page: -1 }) { ${list} { ${fields} } } }`, { i: [...set] });
+      data[query][list].forEach((row) => { out[`${type}:${row.id}`] = { type, ...row }; });
+    }));
+    return out;
+  }
+
+  const key = (r) => `${r.type}:${r.id}`;
+
+  // ---- StashNet's answer, checked: only well-formed items of the types asked for are kept
+  const TYPES = ["image", "scene", "marker"];
+  const ref = (r) => (r && TYPES.includes(r.type) && /^\d+$/.test(String(r.id)) ? { type: r.type, id: String(r.id) } : null);
+  function cleanGroups(answer, scope) {
+    if (!answer || !Array.isArray(answer.groups)) throw new Error("StashNet's answer has no groups");
+    const inScope = (r) => r && scope.includes(r.type);
+    return answer.groups.map((g) => ({
+      keep: inScope(ref(g.keep)) ? ref(g.keep) : null,
+      copies: (g.copies || []).map(ref).filter(inScope),
+      cuts: (g.cuts || []).map((c) => (ref(c) && Number.isFinite(c.at) && c.at >= 0 ? { ...ref(c), at: c.at } : null)).filter(inScope),
+      markers: (g.markers || []).map(ref).filter((r) => r && r.type === "marker"),
+    })).filter((g) => (g.keep && g.copies.length + g.cuts.length + g.markers.length) || (!g.keep && g.markers.length > 1));
+  }
+
+  // ---- what Stash says now: every change is checked against this, just before it's made
+  const fileOf = (item) => (item?.visual_files || item?.files || [])[0];
+  const lengthOf = (item) => (item?.type === "marker" ? null : fileOf(item)?.duration);
+  const isVideo = (item) => item && (item.type === "scene" ? Boolean(item.files?.length) : fileOf(item)?.__typename === "VideoFile");
+  function sameVideo(keep, copy) {
+    if (!keep || !copy) return "it's no longer in Stash";
+    if (key(keep) === key(copy)) return "it's the one kept";
+    if (!isVideo(keep) || !isVideo(copy)) return "it isn't a video";
+    const a = lengthOf(keep), b = lengthOf(copy);
+    if (!a || !b || Math.abs(a - b) > SAME_LENGTH * Math.max(a, b)) return `the lengths differ (${clock(a)} and ${clock(b)})`;
+    return null;
+  }
+  // an image copy only leaves Stash for good with its file: Stash's next Scan adds a file it finds again
+  const needsFileDelete = (keep, copy) => !(keep?.type === "scene" && copy?.type === "scene");
+
+  const ids = (list) => (list || []).map((x) => x.id);
+  const union = (...lists) => [...new Set(lists.flat())];
+  // what moves from the copy to the keep, as Stash's update input
+  function moved(keep, copy, settings) {
+    const input = { id: keep.id };
+    if (settings.moveTags) {
+      input.tag_ids = union(ids(keep.tags), ids(copy.tags));
+      input.performer_ids = union(ids(keep.performers), ids(copy.performers));
+      if (!keep.studio && copy.studio) input.studio_id = copy.studio.id;
+    }
+    if (settings.moveCounts && (copy.rating100 || 0) > (keep.rating100 || 0)) input.rating100 = copy.rating100;
+    return input;
+  }
+
+  async function removeCopy(keepRef, copyRef, settings) {
+    const now = await details([keepRef, copyRef]);
+    const keep = now[key(keepRef)], copy = now[key(copyRef)];
+    const wrong = sameVideo(keep, copy);
+    if (wrong) throw new Error(`Not removed: ${wrong}`);
+    if (needsFileDelete(keep, copy) && !settings.deleteFiles) throw new Error("Not removed: an image copy only stays gone with its file deleted");
+    if (keep.type === "scene" && copy.type === "scene") {
+      // Stash's own merge: the copy's file becomes an extra file of the keep, so a Scan doesn't bring it back
+      await gql("mutation($i: SceneMergeInput!) { sceneMerge(input: $i) { id } }", { i: {
+        source: [copy.id], destination: keep.id, values: moved(keep, copy, settings),
+        play_history: settings.moveCounts, o_history: settings.moveCounts } });
+      if (settings.deleteFiles) await gql("mutation($i: [ID!]!) { deleteFiles(ids: $i) }", { i: ids(copy.files) });
+      return;
+    }
+    const update = keep.type === "scene" ? "sceneUpdate(input: $i) { id }" : "imageUpdate(input: $i) { id }";
+    await gql(`mutation($i: ${keep.type === "scene" ? "SceneUpdateInput" : "ImageUpdateInput"}!) { ${update} }`, { i: moved(keep, copy, settings) });
+    const os = settings.moveCounts ? Math.min(copy.o_counter || 0, 50) : 0;
+    if (os && keep.type === "scene") await gql("mutation($i: ID!, $n: [Timestamp!]) { sceneAddO(id: $i, times: $n) { count } }", { i: keep.id, n: Array(os).fill(new Date().toISOString()) });
+    for (let n = 0; os && keep.type === "image" && n < os; n++) await gql("mutation($i: ID!) { imageIncrementO(id: $i) }", { i: keep.id });
+    const destroy = copy.type === "scene" ? ["sceneDestroy", "SceneDestroyInput"] : ["imageDestroy", "ImageDestroyInput"];
+    await gql(`mutation($i: ${destroy[1]}!) { ${destroy[0]}(input: $i) }`, { i: { id: copy.id, delete_file: true, delete_generated: true } });
+  }
+
+  let cutTag = null;
+  async function markCut(keepRef, cutRef, at) {
+    const now = await details([keepRef, cutRef]);
+    const keep = now[key(keepRef)], cut = now[key(cutRef)];
+    if (!keep || !cut) throw new Error("Not marked: it's no longer in Stash");
+    if (keep.type !== "scene") throw new Error("Not marked: markers are only on scenes");
+    const length = lengthOf(cut), whole = lengthOf(keep);
+    if (!length || !whole || length >= whole || at < 0 || at + length > whole + 2) throw new Error("Not marked: the cut doesn't fit inside the scene");
+    if ((keep.scene_markers || []).some((m) => Math.abs(m.seconds - at) < 2)) return "already marked";
+    if (!cutTag) {
+      const found = await gql("query($n: String!) { findTags(tag_filter: { name: { value: $n, modifier: EQUALS } }) { tags { id } } }", { n: CUT_TAG });
+      cutTag = found.findTags.tags[0]?.id || (await gql("mutation($n: String!) { tagCreate(input: { name: $n }) { id } }", { n: CUT_TAG })).tagCreate.id;
+    }
+    await gql("mutation($i: SceneMarkerCreateInput!) { sceneMarkerCreate(input: $i) { id } }", { i: {
+      scene_id: keep.id, seconds: at, end_seconds: at + length, title: cut.title || base(fileOf(cut)?.path),
+      primary_tag_id: cutTag, tag_ids: ids(cut.tags) } });
+    return "marked";
+  }
+
+  // ---- what's remembered, in Duplicatorrr's own plugin settings: the options, and pairs that aren't duplicates
+  async function loadSaved() {
+    const data = await gql(`{ configuration { plugins(include: ["${PLUGIN}"]) } }`);
+    const saved = data.configuration.plugins?.[PLUGIN] || {};
+    const parse = (text, fallback) => { try { return JSON.parse(text) ?? fallback; } catch { return fallback; } };
+    return { options: parse(saved.options, {}), apart: new Set(parse(saved.notDuplicates, [])) };
+  }
+  async function save(changes) {
+    const data = await gql(`{ configuration { plugins(include: ["${PLUGIN}"]) } }`);
+    await gql("mutation($p: ID!, $i: Map!) { configurePlugin(plugin_id: $p, input: $i) }",
+      { p: PLUGIN, i: { ...(data.configuration.plugins?.[PLUGIN] || {}), ...changes } });
+  }
+  const pair = (a, b) => [key(a), key(b)].sort().join("|");
+  const groupKey = (g) => (g.keep ? key(g.keep) : key(g.markers[0]));
+  function withoutApart(groups, apart) {
+    return groups.map((g) => g.keep ? { ...g,
+      copies: g.copies.filter((c) => !apart.has(pair(g.keep, c))),
+      cuts: g.cuts.filter((c) => !apart.has(pair(g.keep, c))),
+      markers: g.markers.filter((m) => !apart.has(pair(g.keep, m))) } : g)
+      .filter((g) => (g.keep && g.copies.length + g.cuts.length + g.markers.length) || (!g.keep && g.markers.length > 1));
+  }
+  const clock = (s) => {
+    if (s == null) return "";
+    s = Math.round(s);
+    const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = String(s % 60).padStart(2, "0");
+    return hh ? `${hh}:${String(mm).padStart(2, "0")}:${ss}` : `${mm}:${ss}`;
+  };
+  const bytes = (n) => (n == null ? "" : n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`);
+  const rate = (n) => (n ? `${(n / 1e6).toFixed(1)} Mb/s` : "");
+  const base = (p) => (p || "").split("/").pop();
+  const folder = (p) => (p || "").split("/").slice(0, -1).join("/");
+  const TYPE_NAMES = { image: "Image", scene: "Scene", marker: "Marker" };
+
+  // one item as the page shows it: picture, preview, link, file facts
+  function view(item) {
+    if (!item) return null;
+    if (item.type === "marker") {
+      const f = item.scene?.files?.[0] || {};
+      return {
+        title: item.title || item.primary_tag?.name || "Marker", link: `/scenes/${item.scene.id}?t=${item.seconds}`,
+        picture: item.screenshot, preview: item.preview,
+        facts: [["In", item.scene.title || `Scene ${item.scene.id}`], ["At", clock(item.seconds)],
+          ["Resolution", f.width ? `${f.width}×${f.height}` : ""]],
+      };
+    }
+    const f = (item.visual_files || item.files || [])[0] || {};
+    return {
+      title: item.title || base(f.path), link: item.type === "scene" ? `/scenes/${item.id}` : `/images/${item.id}`,
+      picture: item.paths?.thumbnail || item.paths?.screenshot, preview: item.paths?.preview,
+      path: f.path, size: f.size, height: f.height, length: f.duration, bitrate: f.bit_rate,
+      facts: [["Length", clock(f.duration)], ["Resolution", f.width ? `${f.width}×${f.height}` : ""],
+        ["Bitrate", rate(f.bit_rate)], ["Size", bytes(f.size)]],
+    };
+  }
+
+  function Help({ about }) {
+    return h("a", { href: DOCS, target: "_blank", rel: "noopener noreferrer", title: `Docs: ${about}`, "aria-label": `Docs: ${about}` },
+      icon(SOLID.faCircleQuestion || SOLID.faQuestionCircle) || "?");
+  }
+
+  // the fold StashNet's page uses: badge, name, summary, ▾
+  function FoldHead({ badge, name, summary, open, onToggle, attention }) {
+    return h("button", {
+      type: "button", className: `dupr-feature dupr-feature-closed${open ? " open" : ""}${attention ? " dupr-feature-choose" : ""}`,
+      "aria-expanded": open, onClick: onToggle,
+    }, badge, h("span", { className: "dupr-feature-name" }, name),
+      h("span", { className: "text-muted dupr-feature-choice" }, summary),
+      h("span", { className: "text-muted", "aria-hidden": true }, open ? "▴" : "▾"));
+  }
+  function Fold({ badge, name, summary, startOpen, children }) {
+    const [open, setOpen] = React.useState(Boolean(startOpen));
+    return h("div", { className: "dupr-fold" },
+      h(FoldHead, { badge, name, summary, open, onToggle: () => setOpen(!open) }),
+      open && h(Card, { className: "dupr-card" }, children));
+  }
+  function Row({ name, sub, value, children }) {
+    return h("div", { className: "dupr-row dupr-row-bare" },
+      h("div", null, name, sub && h("div", { className: "small text-muted" }, sub)),
+      h("div", { className: "dupr-value" }, value),
+      h("div", { className: "dupr-actions" }, children));
+  }
+  const Switch = ({ id, on, onChange }) => h(Form.Check, { type: "switch", id, checked: on, onChange: () => onChange(!on), label: "" });
+
+  // a picture that plays its preview while the pointer is on it
+  function Thumb({ v, badge }) {
+    const [hover, setHover] = React.useState(false);
+    return h("div", { className: "dupes-thumb", onMouseEnter: () => setHover(true), onMouseLeave: () => setHover(false) },
+      hover && v.preview
+        ? h("video", { src: v.preview, autoPlay: true, muted: true, loop: true, playsInline: true })
+        : v.picture && h("img", { src: v.picture, alt: "", loading: "lazy" }),
+      badge);
+  }
+
+  // one badge per role, the same on the tiles, the group lines and the legend
+  const ROLES = {
+    keep: [null, "Keep", "The one that stays: the longest, then the best quality. Choose another with Keep this one instead."],
+    copy: ["warning", "Copy", "The same video, within 10 % of the keep's length. It's removed; what's on it moves to the keep."],
+    cut: ["info", "Cut", "A shorter part of the keep, from where it says. A marker is added there; nothing is removed."],
+    marker: ["secondary", "Marker", "A marker showing the same moment. Never removed."],
+  };
+  function RoleBadge({ role, className = "" }) {
+    const [variant, label] = ROLES[role];
+    return variant ? h(BS.Badge, { variant, className }, label) : h("span", { className: `badge dupes-keep-badge ${className}` }, label);
+  }
+
+  // one item of a group: its role, picture, facts; the keep is chosen here
+  function Tile({ item, role, at, keep, onKeep, better }) {
+    const v = view(item);
+    if (!v) return null;
+    return h("div", { className: `dupes-tile${keep ? " keep" : ""}` },
+      h(Thumb, { v, badge: h(RoleBadge, { role, className: "dupes-role" }) }),
+      h("div", { className: "dupes-tile-body" },
+        h(Link, { to: v.link, className: "dupes-title", title: v.title }, v.title),
+        h("div", { className: "small text-muted" }, TYPE_NAMES[item.type],
+          role === "cut" && ` · starts at ${clock(at)} in the keep`),
+        h("dl", { className: "dupes-facts" }, v.facts.filter(([, value]) => value).map(([name, value]) => h(React.Fragment, { key: name },
+          h("dt", { className: "text-muted" }, name),
+          h("dd", { className: better?.[name] === false ? "text-muted" : "" }, value)))),
+        v.path && h("div", { className: "small text-muted dupes-path", title: v.path }, folder(v.path)),
+        role !== "marker" && h(Form.Check, {
+          type: "radio", id: `keep-${key(item)}`, name: `keep-of-${onKeep.group}`, checked: keep,
+          onChange: () => onKeep(item), label: keep ? "Keeping this one" : "Keep this one instead", className: "mt-2",
+        })));
+  }
+
+  // how a copy compares with the keep: a lower value is muted
+  function compare(keepView, v) {
+    if (!keepView || !v) return {};
+    return {
+      Resolution: (v.height || 0) >= (keepView.height || 0),
+      Bitrate: (v.bitrate || 0) >= (keepView.bitrate || 0),
+      Length: (v.length || 0) >= (keepView.length || 0) - 1,
+    };
+  }
+
+  function Group({ group, items, index, settings, onDone, onApart }) {
+    const toast = useToast();
+    const members = [group.keep, ...group.copies].filter(Boolean);
+    const [keepKey, setKeep] = React.useState(group.keep ? key(group.keep) : null);
+    const keepItem = items[keepKey];
+    const copies = members.filter((m) => key(m) !== keepKey);
+    const keepView = view(keepItem);
+    const choose = (item) => setKeep(key(item));
+    choose.group = index;
+    const title = keepView?.title || "Markers that show the same moment";
+    const parts = [copies.length && `${copies.length} ${copies.length === 1 ? "copy" : "copies"}`,
+      group.cuts.length && `${group.cuts.length} ${group.cuts.length === 1 ? "cut" : "cuts"}`,
+      group.markers.length && `${group.markers.length} ${group.markers.length === 1 ? "marker" : "markers"}`].filter(Boolean);
+    const [busy, setBusy] = React.useState(false);
+    const keptAsFound = keepKey === (group.keep && key(group.keep));  // cut positions are into StashNet's keep
+    const blocked = copies.some((c) => needsFileDelete(keepItem, items[key(c)])) && !settings.deleteFiles;
+    async function run(work, done) {
+      setBusy(true);
+      try { toast.success(await work() || done); onDone(index); }
+      catch (e) { toast.error(e.message || String(e)); }
+      finally { setBusy(false); }
+    }
+    const remove = () => run(async () => {
+      for (const c of copies) await removeCopy(keepItem, c, settings);
+    }, `Removed ${copies.length === 1 ? "the copy" : `${copies.length} copies`} of “${title}”`);
+    const mark = () => run(async () => {
+      const results = [];
+      for (const c of group.cuts) results.push(await markCut(group.keep, c, c.at));
+      return results.every((r) => r === "already marked") ? "Already marked" : null;
+    }, `Marked where ${group.cuts.length === 1 ? "the cut starts" : "the cuts start"} in “${title}”`);
+    const apart = () => run(() => onApart([...copies, ...group.cuts, ...group.markers].map((m) => pair(keepItem || group.markers[0], m))),
+      "Remembered: these aren't duplicates");
+    const saved = copies.reduce((sum, c) => sum + (view(items[key(c)])?.size || 0), 0);
+
+    return h(Fold, {
+      name: title, summary: parts.join(" · "),
+      // what the group holds, as the legend names it: a copy, else a cut, else only markers
+      badge: h(RoleBadge, { role: copies.length ? "copy" : group.cuts.length ? "cut" : "marker" }),
+    },
+      h("div", { className: "dupes-tiles" },
+        keepItem && h(Tile, { item: keepItem, role: "keep", keep: true, onKeep: choose }),
+        copies.map((c) => h(Tile, { key: key(c), item: items[key(c)], role: "copy", onKeep: choose, better: compare(keepView, view(items[key(c)])) })),
+        group.cuts.map((c) => h(Tile, { key: key(c), item: items[key(c)], role: "cut", at: c.at, onKeep: choose })),
+        group.markers.map((m) => h(Tile, { key: key(m), item: items[key(m)], role: "marker", onKeep: choose }))),
+      h("div", { className: "dupes-group-actions" },
+        copies.length > 0 && h(Button, { variant: "primary", disabled: busy || blocked, onClick: remove,
+          title: blocked ? "An image removed from Stash comes back at the next Scan unless its file is deleted: turn on Delete the copies' files" : undefined },
+          copies.length === 1 ? "Remove the copy" : `Remove the ${copies.length} copies`),
+        group.cuts.length > 0 && group.keep?.type === "scene" && h(Button, { variant: "secondary", disabled: busy || !keptAsFound, onClick: mark,
+          title: keptAsFound ? undefined : "Where a cut starts is known in the keep StashNet chose" },
+          group.cuts.length === 1 ? "Mark where the cut starts" : "Mark where the cuts start"),
+        h(Button, { variant: "secondary", disabled: busy, onClick: apart }, "Not duplicates"),
+        blocked && h("span", { className: "small text-muted" }, "Image copies need Delete the copies' files: Stash adds a file it finds again."),
+        saved > 0 && h("span", { className: "small text-muted ml-auto" }, `Frees ${bytes(saved)}${settings.deleteFiles ? "" : " once the files are deleted"}`)));
+  }
+
+  const SCOPES = [["image", "Images"], ["scene", "Scenes"], ["marker", "Markers"]];
+
+  // the theme's accent: the colour it gives Stash's primary buttons, for the keep tile and its badge
+  function useAccent() {
+    const page = React.useRef(null);
+    React.useLayoutEffect(() => {
+      const probe = document.createElement("button");
+      probe.className = "btn btn-primary";
+      probe.style.cssText = "position:absolute;visibility:hidden";
+      page.current?.appendChild(probe);
+      const colour = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      if (colour) page.current?.style.setProperty("--dupes-accent", colour);
+    }, []);
+    return page;
+  }
+
+  function DuplicatesPage() {
+    const toast = useToast();
+    const page = useAccent();
+    const [scope, setScope] = React.useState(null);  // what to compare: what StashNet's index holds, at first
+    const [indexed, setIndexed] = React.useState(null);  // StashNet's search.types: only those can be compared
+    const [state, setState] = React.useState({ loading: true });
+
+    const [settings, setSettings] = React.useState({ moveTags: true, moveCounts: true, deleteFiles: false });
+    const [apart, setApart] = React.useState(new Set());
+    React.useEffect(() => {
+      (async () => {
+        const health = await stashnet({ mode: "health" }).catch(() => null);
+        if (!health || !(health.api >= 2) || !(health.capabilities || []).includes("duplicates")) {
+          throw new Error("Needs StashNet with its duplicates call (API 2 or later), and Visual search on.");
+        }
+        const saved = await loadSaved();
+        setSettings((s) => ({ ...s, ...saved.options }));
+        setApart(saved.apart);
+        const types = (Array.isArray(health.search?.types) ? health.search.types : TYPES).filter((t) => TYPES.includes(t));
+        setIndexed(types);
+        setScope(types);
+      })().catch((e) => setState({ error: e.message }));
+    }, []);
+    const [done, setDone] = React.useState(new Set());
+    const [confirm, setConfirm] = React.useState(false);
+
+    React.useEffect(() => {
+      if (!scope) return undefined;
+      let live = true;
+      if (!scope.some((t) => t !== "marker")) {  // markers are only compared with videos
+        setState({ error: "Nothing to compare: StashNet's Visual search indexes no scenes or images. Choose them under StashNet → Features → Visual search → Index." });
+        return undefined;
+      }
+      setState({ loading: true });
+      const of = scope.filter((t) => t !== "marker");
+      (async () => {
+        const answer = await stashnet({ mode: "duplicates", of, against: scope });
+        if (answer?.problem) throw new Error(`StashNet: ${answer.problem}`);
+        const groups = cleanGroups(answer, scope);
+        const items = await details(groups.flatMap((g) => [g.keep, ...g.copies, ...g.cuts, ...g.markers]).filter(Boolean));
+        // what Stash no longer has is left out
+        const there = (r) => r && items[key(r)];
+        const found = groups.map((g) => ({ ...g, keep: there(g.keep) ? g.keep : null, copies: g.copies.filter(there),
+          cuts: g.cuts.filter(there), markers: g.markers.filter(there) }))
+          .filter((g) => (g.keep && g.copies.length + g.cuts.length + g.markers.length) || (!g.keep && g.markers.length > 1));
+        if (live) setState({ groups: found, items });
+      })().catch((e) => live && setState({ error: e.message }));
+      return () => { live = false; };
+    }, [scope?.join()]);
+
+    const shown = withoutApart(state.groups || [], apart);
+    const groups = shown.filter((g) => !done.has(groupKey(g)));
+    const count = (pick) => groups.reduce((n, g) => n + pick(g).length, 0);
+    const copies = count((g) => g.copies), cuts = count((g) => g.cuts), markers = count((g) => g.markers);
+    const set = (name) => (on) => {
+      const next = { ...settings, [name]: on };
+      setSettings(next);
+      save({ options: JSON.stringify(next) }).catch((e) => toast.error(e.message));
+    };
+    const finish = (i) => setDone(new Set([...done, i]));
+    async function markApart(pairs) {
+      const next = new Set([...apart, ...pairs]);
+      await save({ notDuplicates: JSON.stringify([...next]) });
+      setApart(next);
+    }
+    const [removing, setRemoving] = React.useState(null);
+    async function removeAll() {
+      setConfirm(false);
+      const todo = groups.filter((g) => g.keep && g.copies.length);
+      let removed = 0;
+      const skipped = [], finished = new Set(done);
+      for (const g of todo) {
+        setRemoving(`${removed} of ${copies} removed`);
+        let left = 0;
+        for (const c of g.copies) {
+          try {
+            if (needsFileDelete(state.items[key(g.keep)], state.items[key(c)]) && !settings.deleteFiles) throw new Error("Not removed: an image copy only stays gone with its file deleted");
+            await removeCopy(g.keep, c, settings); removed += 1;
+          } catch (e) { left += 1; skipped.push(`${view(state.items[key(c)])?.title || key(c)}: ${e.message}`); }
+        }
+        if (!left && !g.cuts.length && !g.markers.length) finished.add(groupKey(g));
+      }
+      setDone(finished);
+      setRemoving(null);
+      if (removed) toast.success(`Removed ${removed} ${removed === 1 ? "copy" : "copies"}`);
+      if (skipped.length) toast.error(`${skipped.length} not removed. ${skipped.slice(0, 3).join(" · ")}${skipped.length > 3 ? " …" : ""}`);
+    }
+
+    return h("div", { className: "container-fluid dupr-page dupes-page", ref: page },
+      h("div", { className: "dupr-title" },
+        h("h3", null, "Duplicatorrr"),
+        h("div", { className: "dupr-links" }, h(Link, { to: STASHNET }, "← StashNet"), h("a", { href: DOCS, target: "_blank", rel: "noopener" }, "Docs"))),
+
+      h(Card, { className: "dupr-card dupes-legend mt-3" },
+        [["keep", groups.length], ["copy", copies], ["cut", cuts], ["marker", markers]].map(([role, n]) =>
+          h("div", { key: role, className: "dupr-row" },
+            h("div", null, h(RoleBadge, { role })),
+            h("div", { className: "small text-muted" }, ROLES[role][2]),
+            h("div", { className: "dupr-value" }, state.groups ? n : "…"),
+            h("div")))),
+
+      h("h6", { className: "text-muted mt-3" }, "Compare", h(Help, { about: "what is compared" })),
+      h(Card, { className: "dupr-card" },
+        h(Row, { name: "Look in", sub: "Images that are videos. Markers are never removed: they only show where a video comes from." },
+          h(ButtonGroup, null, SCOPES.map(([type, label]) => h(Button, {
+            disabled: !indexed?.includes(type), title: indexed && !indexed.includes(type) ? "Not in StashNet's index: add it under StashNet → Features → Visual search → Index" : undefined,
+            key: type, size: "sm", variant: scope?.includes(type) ? "primary" : "secondary", "aria-pressed": !!scope?.includes(type),
+            onClick: () => scope && setScope(scope.includes(type) ? scope.filter((t) => t !== type) : [...scope, type]),
+          }, label))))),
+
+      h(Fold, {
+        name: "When a copy is removed", badge: h("span", { className: "dupr-state" }, icon(SOLID.faGear || SOLID.faCog)),
+        summary: [
+          settings.moveTags || settings.moveCounts ? `${[settings.moveTags && "Tags and performers", settings.moveCounts && "ratings and counts"].filter(Boolean).join(", ")} move to the keep` : "Nothing moves to the keep",
+          settings.deleteFiles ? "files are deleted" : "files stay on disk"].filter(Boolean).join(" · ").replace(/^ratings/, "Ratings"),
+      },
+        h(Row, { name: "Move tags, performers and studio to the keep" }, h(Switch, { id: "dupes-tags", on: settings.moveTags, onChange: set("moveTags") })),
+        h(Row, { name: "Move rating, O-count and play count to the keep", sub: "The highest rating; counts are added up." }, h(Switch, { id: "dupes-counts", on: settings.moveCounts, onChange: set("moveCounts") })),
+        h(Row, { name: "Delete the copies' files", sub: settings.deleteFiles ? "The files are deleted from disk." : "Off: a scene copy's file stays on disk, as an extra file of the kept scene. Image copies can't be removed: Stash's next Scan adds a file it finds again." }, h(Switch, { id: "dupes-delete", on: settings.deleteFiles, onChange: set("deleteFiles") }))),
+
+      h("div", { className: "dupes-groups-head mt-4" },
+        h("h5", { className: "mb-0" }, "Groups", h(Help, { about: "groups" })),
+        state.groups && h("span", { className: "text-muted" }, `${groups.length} to review`),
+        copies > 0 && h(Button, { variant: "secondary", size: "sm", className: "ml-auto", onClick: () => setConfirm(true) }, `Remove all ${copies} copies…`)),
+
+      state.loading && h("div", { className: "py-4" }, Loading ? h(Loading, { message: "Asking StashNet…" }) : "Asking StashNet…"),
+      state.error && h(Card, { className: "dupr-card" }, h(Row, { name: "StashNet couldn't answer", sub: state.error })),
+      state.groups && !groups.length && h("p", { className: "text-muted mt-3" }, "Nothing left to review."),
+      removing && h("div", { className: "py-2 text-muted" }, `Removing… ${removing}`),
+      groups.map((g) => h(Group, { key: groupKey(g), index: groupKey(g), group: g, items: state.items, settings, onDone: finish, onApart: markApart })),
+
+      h(Modal, { show: confirm, onHide: () => setConfirm(false) },
+        h(Modal.Header, { closeButton: true }, h(Modal.Title, null, "Remove all copies")),
+        h(Modal.Body, null,
+          h("p", null, `${copies} copies in ${groups.filter((g) => g.copies.length).length} groups are removed.`),
+          (settings.moveTags || settings.moveCounts) && h("p", null, `Their ${[settings.moveTags && "tags, performers and studio", settings.moveCounts && "ratings and counts"].filter(Boolean).join(", ")} move to the one kept in each group.`),
+          h("p", { className: "text-muted mb-0" }, settings.deleteFiles ? "Their files are deleted from disk."
+            : "Scene copies keep their files, as extra files of the kept scene. Image copies are skipped: they only stay gone with their files deleted."),
+          h("p", { className: "text-muted mb-0 mt-2" }, "Each copy is checked against Stash first: one that's gone, isn't a video or differs in length is left alone.")),
+        h(Modal.Footer, null,
+          h(Button, { variant: "secondary", onClick: () => setConfirm(false) }, "Cancel"),
+          h(Button, { variant: "danger", disabled: Boolean(removing), onClick: removeAll }, "Remove all"))));
+  }
+
+  api.register.route(PATH, DuplicatesPage);
+
+  // under Settings > Tools, next to StashNet's entries
+  const isTools = (node) => React.Children.toArray(node).some((child) => child.props &&
+    (child.props.heading?.props?.href === "/playground" || isTools(child.props.children)));
+  api.patch.before("SettingsToolsSection", function (props) {
+    if (!isTools(props.children)) return [props];
+    const entry = h("div", { key: PATH, className: "setting" },
+      h("div", null, h("h3", null, h(Link, { to: PATH }, h("button", { type: "button", className: "btn btn-primary" }, "Duplicatorrr")))),
+      h("div"));
+    return [{ ...props, children: h(React.Fragment, null, props.children, entry) }];
+  });
+})();
