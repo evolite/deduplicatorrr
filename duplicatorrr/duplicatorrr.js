@@ -371,7 +371,7 @@
         group.cuts.map((c) => h(Tile, { key: key(c), item: items[key(c)], role: "cut", at: c.at, onKeep: choose })),
         group.markers.map((m) => h(Tile, { key: key(m), item: items[key(m)], role: "marker", onKeep: choose }))),
       h("div", { className: "dupes-group-actions" },
-        copies.length > 0 && h(Button, { variant: "primary", disabled: busy || blocked, onClick: remove,
+        copies.length > 0 && h(Button, { variant: "danger", disabled: busy || blocked, onClick: remove,
           title: blocked ? "An image removed from Stash comes back at the next Scan unless its file is deleted: turn on Delete the copies' files" : undefined },
           copies.length === 1 ? "Remove the copy" : `Remove the ${copies.length} copies`),
         group.cuts.length > 0 && group.keep?.type === "scene" && h(Button, { variant: "secondary", disabled: busy || !keptAsFound, onClick: mark,
@@ -608,7 +608,7 @@
         h(Row, { name: state.groups ? (stale ? (indexChanged ? "StashNet's index has changed" : "Look in has changed") : "Looked for duplicates") : "Look for duplicates",
           sub: state.groups ? (stale ? "Run again to see what's there now." : "Run again after StashNet has indexed what's new.")
             : "Asks StashNet which videos and pictures are the same." },
-          h(Button, { variant: "primary", disabled: !scope || state.loading, onClick: run },
+          h(Button, { variant: "secondary", disabled: !scope || state.loading, onClick: run },
             state.loading ? "Running…" : state.groups ? "Run again" : "Run"))),
 
       h(Tasks, { jobs }),
@@ -627,7 +627,7 @@
         h("h5", { className: "mb-0" }, "Groups", h(Help, { about: "groups" })),
         state.groups && h("span", { className: "text-muted" }, `${groups.length} to review`,
           state.took != null && ` · found in ${state.took < 60 ? `${Math.max(1, Math.round(state.took))} s` : clock(state.took)}`),
-        copies > 0 && h(Button, { variant: "secondary", size: "sm", className: "ml-auto", onClick: () => setConfirm(true) }, `Remove all ${copies} copies…`)),
+        copies > 0 && h(Button, { variant: "danger", size: "sm", className: "ml-auto", onClick: () => setConfirm(true) }, `Remove all ${copies} copies…`)),
 
       state.loading && h(Waiting, { since: state.since }),
       state.error && h(Card, { className: "dupr-card" }, h(Row, { name: "StashNet couldn't answer", sub: state.error })),
