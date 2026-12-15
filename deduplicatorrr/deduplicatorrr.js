@@ -161,7 +161,7 @@
     return h("div", { className: "dupr-title" },
       h("h3", null, text, version && h("small", { className: "text-muted dupr-version" }, ` ${version}`),
         update && h("small", { className: "dupr-version" }, " · ",
-          h(Link, { to: "/settings?tab=plugins", title: "Update it under Settings → Plugins" }, `${update} is available`))),
+          h(Link, { to: "/settings?tab=plugins", title: "Stash installs it: in Settings → Plugins, press Check for updates, then Update" }, `${update} is available`))),
       h("div", { className: "dupr-links" },
         h(Link, { to }, toLabel),
         h("a", { href: docs, target: "_blank", rel: "noopener noreferrer" }, "Docs")),
