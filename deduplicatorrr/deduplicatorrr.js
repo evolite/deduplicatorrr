@@ -743,7 +743,7 @@
   const ROLES = {
     keep: [null, "Keep", "The one that stays: the longest, then the best quality. Choose another with Keep this one instead."],
     copy: ["warning", "Copy", "The same video, within 10 % of the keep's length, or the same picture; or a cut of a clip, or of a scene that has a marker over it. It's removed; its tags and counts are merged into the one kept."],
-    cut: ["info", "Cut", "A shorter part of the keep, from where it says. A marker is added there; nothing is removed."],
+    cut: ["info", "Cut", "A shorter part of the keep, from where it says. Never removed; with Mark where cuts start on, a marker can show where it starts."],
     marker: ["secondary", "Marker", "A marker showing the same moment. Never removed."],
   };
   function RoleBadge({ role, className = "" }) {
@@ -871,7 +871,7 @@
       h("div", { className: "dupes-group-actions" },
         copies.length > 0 && h(Button, { variant: "danger", disabled: busy, onClick: () => setAsking(true) },
           copies.length === 1 ? "Remove the copy…" : `Remove the ${copies.length} copies…`),
-        group.cuts.length > 0 && group.keep?.type === "scene" && h(Button, { variant: "secondary", disabled: busy || !keptAsFound, onClick: mark,
+        settings.markCuts && group.cuts.length > 0 && group.keep?.type === "scene" && h(Button, { variant: "secondary", disabled: busy || !keptAsFound, onClick: mark,
           title: keptAsFound ? undefined : "Where a cut starts is known in the keep StashNet chose" },
           group.cuts.length === 1 ? "Mark where the cut starts" : "Mark where the cuts start"),
         h(Button, { variant: "secondary", disabled: busy, onClick: apart }, "Not duplicates"),
@@ -913,7 +913,7 @@
     const [canTask, setCanTask] = React.useState(false);  // StashNet has the Find duplicates task (0.26 and later)
     const [state, setState] = React.useState({});  // nothing is looked for until Run is pressed
 
-    const [settings, setSettings] = React.useState({ moveTags: true, moveCounts: true });
+    const [settings, setSettings] = React.useState({ moveTags: true, moveCounts: true, markCuts: false });
     const [apart, setApart] = React.useState(new Set());
     React.useEffect(() => {
       (async () => {
@@ -1054,12 +1054,14 @@
       h(StashTasks, { onFinished: tasksEnded, docs: PAGE_DOCS }),
 
       h(Fold, {
-        name: "When a copy is removed", badge: h("span", { className: "dupr-state" }, icon(SOLID.faGear || SOLID.faCog)),
+        name: "When an item is removed", badge: h("span", { className: "dupr-state" }, icon(SOLID.faGear || SOLID.faCog)),
         summary: [
-          settings.moveTags || settings.moveCounts ? `${[settings.moveTags && "Tags and performers", settings.moveCounts && "ratings and counts"].filter(Boolean).join(", ")} are merged into the one kept` : "Nothing is merged"].filter(Boolean).join(" · ").replace(/^ratings/, "Ratings"),
+          (settings.moveTags || settings.moveCounts ? `${[settings.moveTags && "Tags and performers", settings.moveCounts && "ratings and counts"].filter(Boolean).join(", ")} are merged into the one kept` : "Nothing is merged").replace(/^ratings/, "Ratings"),
+          settings.markCuts && "cuts can be marked"].filter(Boolean).join(" · "),
       },
         h(Row, { bare: true, name: "Merge tags, performers and studio", sub: "The one kept gets the copy's tags and performers as well as its own, and its studio if it has none." }, h(Switch, { id: "dupes-tags", label: "Merge tags, performers and studio", on: settings.moveTags, onChange: set("moveTags") })),
-        h(Row, { bare: true, name: "Merge rating, O-count and play count", sub: "The one kept keeps its own rating, or gets the copy's if it has none, as Stash's merge does; O-counts and play counts are added together." }, h(Switch, { id: "dupes-counts", label: "Merge rating, O-count and play count", on: settings.moveCounts, onChange: set("moveCounts") }))),
+        h(Row, { bare: true, name: "Merge rating, O-count and play count", sub: "The one kept keeps its own rating, or gets the copy's if it has none, as Stash's merge does; O-counts and play counts are added together." }, h(Switch, { id: "dupes-counts", label: "Merge rating, O-count and play count", on: settings.moveCounts, onChange: set("moveCounts") })),
+        h(Row, { bare: true, name: "Mark where cuts start", sub: "Cut groups get a button that adds a marker to the full scene where the shorter part starts. Off: cuts are only shown." }, h(Switch, { id: "dupes-mark-cuts", label: "Mark where cuts start", on: settings.markCuts, onChange: set("markCuts") }))),
 
       h("div", { className: "dupes-groups-head mt-4" },
         h("h5", { className: "mb-0" }, "Groups", h(Help, { docs: PAGE_DOCS, about: "groups" })),
