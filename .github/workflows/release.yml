@@ -22,15 +22,15 @@ jobs:
         run: echo "version=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
 
       - name: Check
-        run: node --check duplicatorrr/duplicatorrr.js
+        run: node --check deduplicatorrr/deduplicatorrr.js
 
       - name: Bump version
         run: |
           VERSION="${{ steps.ver.outputs.version }}"
-          sed -i "s/^version: .*/version: $VERSION/" duplicatorrr/duplicatorrr.yml
+          sed -i "s/^version: .*/version: $VERSION/" deduplicatorrr/deduplicatorrr.yml
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git config user.name "github-actions[bot]"
-          git add duplicatorrr/duplicatorrr.yml
+          git add deduplicatorrr/deduplicatorrr.yml
           git diff --staged --quiet || git commit -m "chore(release): bump version to $VERSION"
           git push origin HEAD:main
 
@@ -39,18 +39,18 @@ jobs:
         run: |
           python3 -c "
           import zipfile, os
-          with zipfile.ZipFile('duplicatorrr.zip', 'w', zipfile.ZIP_DEFLATED) as zf:
-              for f in sorted(os.listdir('duplicatorrr')):
-                  zf.write(os.path.join('duplicatorrr', f))
+          with zipfile.ZipFile('deduplicatorrr.zip', 'w', zipfile.ZIP_DEFLATED) as zf:
+              for f in sorted(os.listdir('deduplicatorrr')):
+                  zf.write(os.path.join('deduplicatorrr', f))
           "
-          echo "hash=$(sha256sum duplicatorrr.zip | cut -d' ' -f1)" >> $GITHUB_OUTPUT
+          echo "hash=$(sha256sum deduplicatorrr.zip | cut -d' ' -f1)" >> $GITHUB_OUTPUT
 
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release delete "$GITHUB_REF_NAME" --yes 2>/dev/null || true
-          gh release create "$GITHUB_REF_NAME" duplicatorrr.zip --title "$GITHUB_REF_NAME" --generate-notes
+          gh release create "$GITHUB_REF_NAME" deduplicatorrr.zip --title "$GITHUB_REF_NAME" --generate-notes
 
       - name: Update pages index
         env:
@@ -58,17 +58,17 @@ jobs:
           HASH: ${{ steps.zip.outputs.hash }}
           TAG: ${{ github.ref_name }}
           CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
-          PLUGIN_ID: duplicatorrr
-          PLUGIN_NAME: Duplicatorrr
+          PLUGIN_ID: deduplicatorrr
+          PLUGIN_NAME: DeDuplicatorrr
           PLUGIN_DESCRIPTION: Finds what's in your library more than once with StashNet, and removes the extra copies after you confirm (needs StashNet)
         run: |
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git config --global user.name "github-actions[bot]"
           git clone "https://surging9143:${CODEBERG_TOKEN}@codeberg.org/surging9143/pages.git" /tmp/pages
           export DATE=$(date +"%Y-%m-%d %H:%M:%S")
-          export URL="https://github.com/evolite/duplicatorrr/releases/download/${TAG}/duplicatorrr.zip"
+          export URL="https://github.com/evolite/deduplicatorrr/releases/download/${TAG}/deduplicatorrr.zip"
           python3 .github/update_pages.py
           cd /tmp/pages
           git add index.yml
-          git diff --staged --quiet || git commit -m "Update duplicatorrr to v${VERSION}"
+          git diff --staged --quiet || git commit -m "Update deduplicatorrr to v${VERSION}"
           git push

@@ -1,4 +1,4 @@
-// Duplicatorrr: reviews the groups StashNet's duplicates mode finds, and removes the extra copies. StashNet only
+// DeDuplicatorrr: reviews the groups StashNet's duplicates mode finds, and removes the extra copies. StashNet only
 // finds them and never changes the library; every change is made here, with Stash's own GraphQL.
 // It trusts nothing it's told: StashNet's answer is checked against Stash before anything changes, and only Stash's
 // own GraphQL makes the changes.
@@ -13,10 +13,10 @@
   const NO_TOAST = { success: () => {}, error: (e) => console.error(e) };
   const useToast = () => (api.hooks?.useToast ? api.hooks.useToast() : NO_TOAST);
 
-  const PATH = "/plugins/duplicatorrr";
+  const PATH = "/plugins/deduplicatorrr";
   const STASHNET = "/plugins/stashnet";
   const DOCS = "https://evolite.github.io/stashnet/features/duplicate-clips/";
-  const PLUGIN = "duplicatorrr";
+  const PLUGIN = "deduplicatorrr";
   const SAME_LENGTH = 0.1;  // a copy is within 10 % of the keep's length: checked here too, not taken from StashNet
   const CUT_TAG = "Duplicate cut";  // a marker needs a primary tag: where a cut starts gets this one
 
@@ -177,7 +177,7 @@
     return "marked";
   }
 
-  // ---- what's remembered, in Duplicatorrr's own plugin settings: the options, and pairs that aren't duplicates
+  // ---- what's remembered, in DeDuplicatorrr's own plugin settings: the options, and pairs that aren't duplicates
   async function loadSaved() {
     const data = await gql(`{ configuration { plugins(include: ["${PLUGIN}"]) } }`);
     const saved = data.configuration.plugins?.[PLUGIN] || {};
@@ -583,7 +583,7 @@
 
     return h("div", { className: "container-fluid dupr-page dupes-page", ref: page },
       h("div", { className: "dupr-title" },
-        h("h3", null, "Duplicatorrr"),
+        h("h3", null, "DeDuplicatorrr"),
         h("div", { className: "dupr-links" }, h(Link, { to: STASHNET }, "← StashNet"), h("a", { href: DOCS, target: "_blank", rel: "noopener" }, "Docs"))),
 
       h(Card, { className: "dupr-card dupes-legend mt-3" },
@@ -657,7 +657,7 @@
   api.patch.before("SettingsToolsSection", function (props) {
     if (!isTools(props.children)) return [props];
     const entry = h("div", { key: PATH, className: "setting" },
-      h("div", null, h("h3", null, h(Link, { to: PATH }, h("button", { type: "button", className: "btn btn-primary" }, "Duplicatorrr")))),
+      h("div", null, h("h3", null, h(Link, { to: PATH }, h("button", { type: "button", className: "btn btn-primary" }, "DeDuplicatorrr")))),
       h("div"));
     return [{ ...props, children: h(React.Fragment, null, props.children, entry) }];
   });

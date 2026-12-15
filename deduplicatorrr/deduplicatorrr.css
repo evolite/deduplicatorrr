@@ -1,4 +1,4 @@
-/* Duplicatorrr's own layout: it doesn't rely on another plugin's styles. Colours and fonts come from Stash and the
+/* DeDuplicatorrr's own layout: it doesn't rely on another plugin's styles. Colours and fonts come from Stash and the
    user's theme. */
 .dupr-page { max-width: 1180px; padding-bottom: 2rem; }
 .dupr-title { display: flex; gap: 1rem; align-items: baseline; justify-content: space-between; }
