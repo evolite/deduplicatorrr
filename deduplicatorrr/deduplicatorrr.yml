@@ -1,6 +1,6 @@
 name: DeDuplicatorrr
 description: "Finds the best copies of your content, using machine learning. Nothing is removed until you confirm. Opened from Settings → Tools → DeDuplicatorrr. Needs StashNet with Visual search on."
-version: 0.3.0
+version: 0.4.0
 ui:
   javascript:
     - deduplicatorrr.js
