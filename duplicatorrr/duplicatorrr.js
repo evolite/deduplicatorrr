@@ -193,7 +193,14 @@
   const rate = (n) => (n ? `${(n / 1e6).toFixed(1)} Mb/s` : "");
   const base = (p) => (p || "").split("/").pop();
   const folder = (p) => (p || "").split("/").slice(0, -1).join("/");
-  const TYPE_NAMES = { image: "Image", scene: "Scene", marker: "Marker" };
+  const TYPE_NAMES = { clip: "Clip", picture: "Picture", scene: "Scene", marker: "Marker" };
+  // what Look in offers: Stash's images split into clips (videos) and pictures, as StashNet names them
+  const KINDS = [["clip", "Clips"], ["picture", "Pictures"], ["scene", "Scenes"], ["marker", "Markers"]];
+  const KIND_HINTS = { clip: "Videos that Stash lists under Images", picture: "Photos and other still pictures under Stash's Images",
+    scene: "Stash's scenes", marker: "Stash's scene markers" };
+  const kindOf = (item) => (item?.type === "image" ? (fileOf(item)?.__typename === "ImageFile" ? "picture" : "clip") : item?.type);
+  const typeOfKind = (kind) => (kind === "clip" || kind === "picture" ? "image" : kind);
+  const typesOf = (kinds) => [...new Set(kinds.map(typeOfKind))];
 
   // one item as the page shows it: picture, preview, link, file facts
   function view(item) {
@@ -258,7 +265,7 @@
   // one badge per role, the same on the tiles, the group lines and the legend
   const ROLES = {
     keep: [null, "Keep", "The one that stays: the longest, then the best quality. Choose another with Keep this one instead."],
-    copy: ["warning", "Copy", "The same video, within 10 % of the keep's length. It's removed; what's on it moves to the keep."],
+    copy: ["warning", "Copy", "The same video, within 10 % of the keep's length, or the same picture. It's removed; what's on it moves to the keep."],
     cut: ["info", "Cut", "A shorter part of the keep, from where it says. A marker is added there; nothing is removed."],
     marker: ["secondary", "Marker", "A marker showing the same moment. Never removed."],
   };
@@ -275,7 +282,7 @@
       h(Thumb, { v, badge: h(RoleBadge, { role, className: "dupes-role" }) }),
       h("div", { className: "dupes-tile-body" },
         h(Link, { to: v.link, className: "dupes-title", title: v.title }, v.title),
-        h("div", { className: "small text-muted" }, TYPE_NAMES[item.type],
+        h("div", { className: "small text-muted" }, TYPE_NAMES[kindOf(item)], item.type === "image" && " · an Image in Stash",
           role === "cut" && ` · starts at ${clock(at)} in the keep`),
         h("dl", { className: "dupes-facts" }, v.facts.filter(([, value]) => value).map(([name, value]) => h(React.Fragment, { key: name },
           h("dt", { className: "text-muted" }, name),
@@ -359,7 +366,6 @@
         saved > 0 && h("span", { className: "small text-muted ml-auto" }, `Frees ${bytes(saved)}${settings.deleteFiles ? "" : " once the files are deleted"}`)));
   }
 
-  const SCOPES = [["image", "Images"], ["scene", "Scenes"], ["marker", "Markers"]];
 
   // Stash's task queue, as Settings → Tasks shows it, while something is queued or running: asked every few seconds
   // (a small query), more often while a task runs. `onFinished` hears of each task that ended.
@@ -469,7 +475,7 @@
         setApart(saved.apart);
         const types = (Array.isArray(health.search?.types) ? health.search.types : TYPES).filter((t) => TYPES.includes(t));
         setIndexed(types);
-        setScope(types);
+        setScope(KINDS.map(([kind]) => kind).filter((kind) => types.includes(typeOfKind(kind))));
         setCanTask((health.capabilities || []).includes("find_duplicates"));
       })().catch((e) => setState({ error: e.message }));
     }, []);
@@ -478,27 +484,28 @@
 
     async function run() {
       if (!scope.some((t) => t !== "marker")) {  // markers are only compared with videos
-        setState({ error: "Nothing to compare: choose Images or Scenes. Markers only show where a video comes from." });
+        setState({ error: "Nothing to compare: choose Clips, Pictures or Scenes. Markers only show where a video comes from." });
         return;
       }
       const started = Date.now();
       setState({ loading: true, since: started });
       setDone(new Set());
       setIndexChanged(false);
-      const of = scope.filter((t) => t !== "marker");
+      const of = typesOf(scope.filter((t) => t !== "marker")), against = typesOf(scope);
       try {
         // the slow part as a StashNet job (find_duplicates), so Stash's task list shows it; the call then answers fast
         if (canTask) {
           const { runPluginTask: job } = await gql("mutation($a: Map) { runPluginTask(plugin_id: \"stashnet\", description: \"Find duplicates\", args_map: $a) }",
-            { a: { mode: "find_duplicates", of, against: scope } });
+            { a: { mode: "find_duplicates", of, against } });
           if (await jobEnds(job) === "stopped") { setState({}); toast.success("Stopped"); return; }
         }
-        const answer = await stashnet({ mode: "duplicates", of, against: scope });
+        const answer = await stashnet({ mode: "duplicates", of, against });
         if (answer?.problem) throw new Error(`StashNet: ${answer.problem}`);
-        const groups = cleanGroups(answer, scope);
+        const groups = cleanGroups(answer, against);
         const items = await details(groups.flatMap((g) => [g.keep, ...g.copies, ...g.cuts, ...g.markers]).filter(Boolean));
         // what Stash no longer has is left out
-        const there = (r) => r && items[key(r)];
+        // and what isn't a chosen kind: a clip or a picture is known from Stash's file
+        const there = (r) => r && items[key(r)] && scope.includes(kindOf(items[key(r)]));
         const found = groups.map((g) => ({ ...g, keep: there(g.keep) ? g.keep : null, copies: g.copies.filter(there),
           cuts: g.cuts.filter(there), markers: g.markers.filter(there) }))
           .filter((g) => (g.keep && g.copies.length + g.cuts.length + g.markers.length) || (!g.keep && g.markers.length > 1));
@@ -565,12 +572,15 @@
 
       h("h6", { className: "text-muted mt-3" }, "Compare", h(Help, { about: "what is compared" })),
       h(Card, { className: "dupr-card" },
-        h(Row, { name: "Look in", sub: "Images that are videos. Markers are never removed: they only show where a video comes from." },
-          h(ButtonGroup, null, SCOPES.map(([type, label]) => h(Button, {
-            disabled: !indexed?.includes(type), title: indexed && !indexed.includes(type) ? "Not in StashNet's index: add it under StashNet → Features → Visual search → Index" : undefined,
-            key: type, size: "sm", variant: scope?.includes(type) ? "primary" : "secondary", "aria-pressed": !!scope?.includes(type),
-            onClick: () => scope && setScope(scope.includes(type) ? scope.filter((t) => t !== type) : [...scope, type]),
-          }, label)))),
+        h(Row, { name: "Look in", sub: "Clips and Pictures are both Images in Stash: a clip is a video there, a picture a photo. A picture is only ever a copy of another picture. Markers are never removed: they only show where a video comes from." },
+          h("div", { className: "dupes-kinds" }, [KINDS.slice(0, 2), KINDS.slice(2)].map((part, n) => h("div", { key: n, className: "dupes-kind-part" },
+            h("span", { className: "small text-muted dupes-kind-label" }, n === 0 ? "Images" : "Scenes"),
+            h(ButtonGroup, null, part.map(([type, label]) => h(Button, {
+              disabled: !indexed?.includes(typeOfKind(type)),
+              title: indexed && !indexed.includes(typeOfKind(type)) ? "Not in StashNet's index: add it under StashNet → Features → Visual search → Index" : KIND_HINTS[type],
+              key: type, size: "sm", variant: scope?.includes(type) ? "primary" : "secondary", "aria-pressed": !!scope?.includes(type),
+              onClick: () => scope && setScope(scope.includes(type) ? scope.filter((t) => t !== type) : [...scope, type]),
+            }, icon({ clip: SOLID.faFilm, picture: SOLID.faImage, scene: SOLID.faVideo, marker: SOLID.faLocationDot || SOLID.faMapMarkerAlt }[type], { className: "mr-1" }), label))))))),
         h(Row, { name: state.groups ? (stale ? (indexChanged ? "StashNet's index has changed" : "Look in has changed") : "Looked for duplicates") : "Look for duplicates",
           sub: state.groups ? (stale ? "Run again to see what's there now." : "Run again after StashNet has indexed what's new.")
             : "Asks StashNet which videos and pictures are the same." },
