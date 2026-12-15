@@ -1,6 +1,6 @@
 name: DeDuplicatorrr
 description: "Finds what's in your library more than once, with StashNet, and removes the extra copies. StashNet only finds them: removing is done here, and only after you confirm. Opened from Settings → Tools → DeDuplicatorrr. Needs StashNet with Visual search on."
-version: 0.1.1
+version: 0.2.0
 ui:
   javascript:
     - deduplicatorrr.js
