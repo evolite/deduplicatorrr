@@ -120,18 +120,18 @@
     return input;
   }
 
-  // a cut of a scene that already has a marker over part of the cut adds nothing: the scene has it, and the moment is
-  // marked. A marker without an end runs MARKER_LENGTH seconds, as StashNet takes it.
+  // a cut that adds nothing, so it's offered as a copy: of a scene that already has a marker over part of the cut (the
+  // scene has it, and the moment is marked), or of a clip (a clip can't have markers; all of the cut is in it).
+  // A marker without an end runs MARKER_LENGTH seconds, as StashNet takes it.
   const MARKER_LENGTH = 20;
   const markerIn = (scene, at, length) => (scene?.scene_markers || []).find((m) =>
     m.seconds <= at + length && (m.end_seconds ?? m.seconds + MARKER_LENGTH) >= at);
   function markedCut(keep, cut, at) {
     if (!keep || !cut) return "it's no longer in Stash";
-    if (keep.type !== "scene") return "the keep isn't a scene";
-    if (!isVideo(cut)) return "it isn't a video";
+    if (!isVideo(keep) || !isVideo(cut)) return "one of them isn't a video";
     const length = lengthOf(cut), whole = lengthOf(keep);
-    if (!length || !whole || length >= whole || !(at >= 0) || at + length > whole + 2) return "it doesn't fit inside the scene";
-    if (!markerIn(keep, at, length)) return "the scene has no marker over it";
+    if (!length || !whole || length >= whole || !(at >= 0) || at + length > whole + 2) return "it doesn't fit inside the keep";
+    if (keep.type === "scene" && !markerIn(keep, at, length)) return "the scene has no marker over it";
     return null;
   }
 
@@ -280,7 +280,7 @@
   // one badge per role, the same on the tiles, the group lines and the legend
   const ROLES = {
     keep: [null, "Keep", "The one that stays: the longest, then the best quality. Choose another with Keep this one instead."],
-    copy: ["warning", "Copy", "The same video, within 10 % of the keep's length, or the same picture; or a cut of a scene that has a marker over it. It's removed; what's on it moves to the keep."],
+    copy: ["warning", "Copy", "The same video, within 10 % of the keep's length, or the same picture; or a cut of a clip, or of a scene that has a marker over it. It's removed; what's on it moves to the keep."],
     cut: ["info", "Cut", "A shorter part of the keep, from where it says. A marker is added there; nothing is removed."],
     marker: ["secondary", "Marker", "A marker showing the same moment. Never removed."],
   };
@@ -299,7 +299,7 @@
         h(Link, { to: v.link, className: "dupes-title", title: v.title }, v.title),
         h("div", { className: "small text-muted" }, TYPE_NAMES[kindOf(item)], item.type === "image" && " · an Image in Stash",
           role === "cut" && ` · starts at ${clock(at)} in the keep`,
-          marked && ` · from ${clock(at)} in the keep, already marked`),
+          marked && ` · from ${clock(at)} in the keep${marked === "marked" ? ", already marked" : ", all of it"}`),
         h("dl", { className: "dupes-facts" }, v.facts.filter(([, value]) => value).map(([name, value]) => h(React.Fragment, { key: name },
           h("dt", { className: "text-muted" }, name),
           h("dd", { className: better?.[name] === false ? "text-muted" : "" }, value)))),
@@ -371,14 +371,16 @@
         group.cuts.map((c) => h(Tile, { key: key(c), item: items[key(c)], role: "cut", at: c.at, onKeep: choose })),
         group.markers.map((m) => h(Tile, { key: key(m), item: items[key(m)], role: "marker", onKeep: choose }))),
       h("div", { className: "dupes-group-actions" },
-        copies.length > 0 && h(Button, { variant: "danger", disabled: busy || blocked, onClick: remove,
-          title: blocked ? "An image removed from Stash comes back at the next Scan unless its file is deleted: turn on Delete the copies' files" : undefined },
-          copies.length === 1 ? "Remove the copy" : `Remove the ${copies.length} copies`),
+        // a disabled button shows no tooltip, so while blocked it sits in a span that does, as Bootstrap suggests
+        copies.length > 0 && h("span", blocked ? { className: "d-inline-block dupes-blocked", tabIndex: 0,
+          title: "Turn on Delete the copies' files under When a copy is removed: an image removed from Stash comes back at the next Scan unless its file is deleted" } : { className: "d-inline-block" },
+          h(Button, { variant: "danger", disabled: busy || blocked, onClick: remove },
+            copies.length === 1 ? "Remove the copy" : `Remove the ${copies.length} copies`)),
         group.cuts.length > 0 && group.keep?.type === "scene" && h(Button, { variant: "secondary", disabled: busy || !keptAsFound, onClick: mark,
           title: keptAsFound ? undefined : "Where a cut starts is known in the keep StashNet chose" },
           group.cuts.length === 1 ? "Mark where the cut starts" : "Mark where the cuts start"),
         h(Button, { variant: "secondary", disabled: busy, onClick: apart }, "Not duplicates"),
-        blocked && h("span", { className: "small text-muted" }, "These copies need Delete the copies' files: Stash adds a file it finds again."),
+        blocked && h("div", { className: "small text-muted dupes-blocked-why" }, "Images are removed only with their files, or Stash adds them back at the next Scan: turn on Delete the copies' files under When a copy is removed."),
         saved > 0 && h("span", { className: "small text-muted ml-auto" }, `Frees ${bytes(saved)}${settings.deleteFiles ? "" : " once the files are deleted"}`)));
   }
 
@@ -484,7 +486,7 @@
     const [canTask, setCanTask] = React.useState(false);  // StashNet has the Find duplicates task (0.26 and later)
     const [state, setState] = React.useState({});  // nothing is looked for until Run is pressed
 
-    const [settings, setSettings] = React.useState({ moveTags: true, moveCounts: true, deleteFiles: false });
+    const [settings, setSettings] = React.useState({ moveTags: true, moveCounts: true, deleteFiles: true });
     const [apart, setApart] = React.useState(new Set());
     React.useEffect(() => {
       (async () => {
@@ -536,9 +538,9 @@
           cuts: g.cuts.filter(there), markers: g.markers.filter(there) }))
           .map((g) => {
             const keep = g.keep && items[key(g.keep)];
-            if (keep?.type !== "scene") return g;
+            if (!isVideo(keep)) return g;
             const marked = g.cuts.filter((c) => !markedCut(keep, items[key(c)], c.at));
-            return { ...g, copies: [...g.copies, ...marked.map((c) => ({ ...c, marked: true }))],
+            return { ...g, copies: [...g.copies, ...marked.map((c) => ({ ...c, marked: keep.type === "scene" ? "marked" : "inside" }))],
               cuts: g.cuts.filter((c) => !marked.includes(c)),
               markers: g.markers.filter((m) => String(items[key(m)]?.scene?.id) !== String(keep.id)) };
           })
@@ -632,7 +634,7 @@
       },
         h(Row, { name: "Move tags, performers and studio to the keep" }, h(Switch, { id: "dupes-tags", on: settings.moveTags, onChange: set("moveTags") })),
         h(Row, { name: "Move rating, O-count and play count to the keep", sub: "The highest rating; counts are added up." }, h(Switch, { id: "dupes-counts", on: settings.moveCounts, onChange: set("moveCounts") })),
-        h(Row, { name: "Delete the copies' files", sub: settings.deleteFiles ? "The files are deleted from disk." : "Off: a scene copy's file stays on disk, as an extra file of the kept scene. Image copies can't be removed: Stash's next Scan adds a file it finds again." }, h(Switch, { id: "dupes-delete", on: settings.deleteFiles, onChange: set("deleteFiles") }))),
+        h(Row, { name: "Delete the copies' files", sub: settings.deleteFiles ? "The files are deleted from disk." : "Off: a scene copy's file stays on disk, as an extra file of the kept scene. Image copies stay too: an image is its file, so if the file stayed, Stash's next Scan would add it back." }, h(Switch, { id: "dupes-delete", on: settings.deleteFiles, onChange: set("deleteFiles") }))),
 
       h("div", { className: "dupes-groups-head mt-4" },
         h("h5", { className: "mb-0" }, "Groups", h(Help, { about: "groups" })),

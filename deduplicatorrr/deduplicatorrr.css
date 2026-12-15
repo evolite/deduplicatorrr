@@ -50,3 +50,7 @@
 .dupes-kind-part { display: flex; flex-direction: column; align-items: flex-start; gap: 0.25rem; }
 .dupes-kind-part .custom-switch { white-space: nowrap; }
 .dupes-kind-label { text-transform: uppercase; letter-spacing: 0.04em; font-size: 0.7rem; }
+/* a blocked Remove: the span shows why and a not-allowed cursor; the reason gets its own line */
+.dupes-blocked { cursor: not-allowed; }
+.dupes-blocked .btn:disabled { pointer-events: none; }
+.dupes-blocked-why { flex-basis: 100%; order: 10; }
