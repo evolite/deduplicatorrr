@@ -461,10 +461,10 @@
       setIndexChanged(false);
       const of = scope.filter((t) => t !== "marker");
       try {
-        // the slow part as StashNet's Find duplicates task, so Stash's task list shows it; the call then answers fast
+        // the slow part as a StashNet job (find_duplicates), so Stash's task list shows it; the call then answers fast
         if (canTask) {
-          const { runPluginTask: job } = await gql("mutation($a: Map) { runPluginTask(plugin_id: \"stashnet\", task_name: \"Find duplicates\", args_map: $a) }",
-            { a: { of, against: scope } });
+          const { runPluginTask: job } = await gql("mutation($a: Map) { runPluginTask(plugin_id: \"stashnet\", description: \"Find duplicates\", args_map: $a) }",
+            { a: { mode: "find_duplicates", of, against: scope } });
           if (await jobEnds(job) === "stopped") { setState({}); toast.success("Stopped"); return; }
         }
         const answer = await stashnet({ mode: "duplicates", of, against: scope });
