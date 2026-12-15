@@ -16,6 +16,9 @@ entry = (
 path = os.environ.get("INDEX", "/tmp/pages/index.yml")
 with open(path) as f:
     content = f.read()
+# ids this plugin had before (no one installed them): their entries are dropped
+for old in filter(None, os.environ.get("OLD_IDS", "").split(",")):
+    content = re.sub(rf"\n?- id: {re.escape(old)}\n.*?(?=\n- |\Z)", "", content, flags=re.DOTALL)
 pattern = rf"- id: {re.escape(plugin_id)}\b.*?(?=\n- |\Z)"
 if re.search(pattern, content, flags=re.DOTALL):
     content = re.sub(pattern, entry, content, flags=re.DOTALL)

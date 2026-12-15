@@ -59,6 +59,7 @@ jobs:
           TAG: ${{ github.ref_name }}
           CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
           PLUGIN_ID: deduplicatorrr
+          OLD_IDS: duplicatorrr
           PLUGIN_NAME: DeDuplicatorrr
           PLUGIN_DESCRIPTION: Finds what's in your library more than once with StashNet, and removes the extra copies after you confirm (needs StashNet)
         run: |
