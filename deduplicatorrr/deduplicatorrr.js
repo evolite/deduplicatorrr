@@ -103,8 +103,9 @@
     return bits <= STASH_AGREES;
   }
 
-  // an image copy only leaves Stash for good with its file: Stash's next Scan adds a file it finds again
-  const needsFileDelete = (keep, copy) => !(keep?.type === "scene" && copy?.type === "scene");
+  // a removed copy goes with its file. Only a scene copy merged into a kept scene can keep its file, as an extra file
+  // of that scene (keepSceneFiles); an image is its file, so if the file stayed, Stash's next Scan would add it back.
+  const keepsFile = (keep, copy, settings) => Boolean(settings.keepSceneFiles && keep?.type === "scene" && copy?.type === "scene");
 
   const ids = (list) => (list || []).map((x) => x.id);
   const union = (...lists) => [...new Set(lists.flat())];
@@ -140,13 +141,12 @@
     const keep = now[key(keepRef)], copy = now[key(copyRef)];
     const wrong = copyRef.marked ? markedCut(keep, copy, copyRef.at) : sameItem(keep, copy);
     if (wrong) throw new Error(`Not removed: ${wrong}`);
-    if ((copyRef.marked || needsFileDelete(keep, copy)) && !settings.deleteFiles) throw new Error("Not removed: it only stays gone with its file deleted");
     if (keep.type === "scene" && copy.type === "scene" && !copyRef.marked) {
       // Stash's own merge: the copy's file becomes an extra file of the keep, so a Scan doesn't bring it back
       await gql("mutation($i: SceneMergeInput!) { sceneMerge(input: $i) { id } }", { i: {
         source: [copy.id], destination: keep.id, values: moved(keep, copy, settings),
         play_history: settings.moveCounts, o_history: settings.moveCounts } });
-      if (settings.deleteFiles) await gql("mutation($i: [ID!]!) { deleteFiles(ids: $i) }", { i: ids(copy.files) });
+      if (!keepsFile(keep, copy, settings)) await gql("mutation($i: [ID!]!) { deleteFiles(ids: $i) }", { i: ids(copy.files) });
       return;
     }
     const update = keep.type === "scene" ? "sceneUpdate(input: $i) { id }" : "imageUpdate(input: $i) { id }";
@@ -280,7 +280,7 @@
   // one badge per role, the same on the tiles, the group lines and the legend
   const ROLES = {
     keep: [null, "Keep", "The one that stays: the longest, then the best quality. Choose another with Keep this one instead."],
-    copy: ["warning", "Copy", "The same video, within 10 % of the keep's length, or the same picture; or a cut of a clip, or of a scene that has a marker over it. It's removed; what's on it moves to the keep."],
+    copy: ["warning", "Copy", "The same video, within 10 % of the keep's length, or the same picture; or a cut of a clip, or of a scene that has a marker over it. It's removed; its tags and counts are merged into the one kept."],
     cut: ["info", "Cut", "A shorter part of the keep, from where it says. A marker is added there; nothing is removed."],
     marker: ["secondary", "Marker", "A marker showing the same moment. Never removed."],
   };
@@ -340,7 +340,7 @@
       group.markers.length && `${group.markers.length} ${group.markers.length === 1 ? "marker" : "markers"}`].filter(Boolean);
     const [busy, setBusy] = React.useState(false);
     const keptAsFound = keepKey === (group.keep && key(group.keep));  // cut positions are into StashNet's keep
-    const blocked = copies.some((c) => c.marked || needsFileDelete(keepItem, items[key(c)])) && !settings.deleteFiles;
+    const [asking, setAsking] = React.useState(false);
     async function run(work, done) {
       setBusy(true);
       try { toast.success(await work() || done); onDone(index); }
@@ -371,17 +371,27 @@
         group.cuts.map((c) => h(Tile, { key: key(c), item: items[key(c)], role: "cut", at: c.at, onKeep: choose })),
         group.markers.map((m) => h(Tile, { key: key(m), item: items[key(m)], role: "marker", onKeep: choose }))),
       h("div", { className: "dupes-group-actions" },
-        // a disabled button shows no tooltip, so while blocked it sits in a span that does, as Bootstrap suggests
-        copies.length > 0 && h("span", blocked ? { className: "d-inline-block dupes-blocked", tabIndex: 0,
-          title: "Turn on Delete the copies' files under When a copy is removed: an image removed from Stash comes back at the next Scan unless its file is deleted" } : { className: "d-inline-block" },
-          h(Button, { variant: "danger", disabled: busy || blocked, onClick: remove },
-            copies.length === 1 ? "Remove the copy" : `Remove the ${copies.length} copies`)),
+        copies.length > 0 && h(Button, { variant: "danger", disabled: busy, onClick: () => setAsking(true) },
+          copies.length === 1 ? "Remove the copy…" : `Remove the ${copies.length} copies…`),
         group.cuts.length > 0 && group.keep?.type === "scene" && h(Button, { variant: "secondary", disabled: busy || !keptAsFound, onClick: mark,
           title: keptAsFound ? undefined : "Where a cut starts is known in the keep StashNet chose" },
           group.cuts.length === 1 ? "Mark where the cut starts" : "Mark where the cuts start"),
         h(Button, { variant: "secondary", disabled: busy, onClick: apart }, "Not duplicates"),
-        blocked && h("div", { className: "small text-muted dupes-blocked-why" }, "Images are removed only with their files, or Stash adds them back at the next Scan: turn on Delete the copies' files under When a copy is removed."),
-        saved > 0 && h("span", { className: "small text-muted ml-auto" }, `Frees ${bytes(saved)}${settings.deleteFiles ? "" : " once the files are deleted"}`)));
+        saved > 0 && h("span", { className: "small text-muted ml-auto" }, `Frees ${bytes(saved)}`)),
+      // as Stash's own Delete: say what goes, then do it
+      h(Modal, { show: asking, onHide: () => setAsking(false) },
+        h(Modal.Header, null, h(Modal.Title, null, copies.length === 1 ? "Remove the copy" : `Remove ${copies.length} copies`)),
+        h(Modal.Body, null,
+          h("p", null, `Removed from Stash, and from disk:`),
+          h("ul", { className: "dupes-files" }, copies.map((c) => {
+            const item = items[key(c)], v = view(item);
+            return h("li", { key: key(c) }, v?.path || v?.title || key(c),
+              keepsFile(keepItem, item, settings) && h("span", { className: "text-muted" }, " (its file stays, as an extra file of the kept scene)"));
+          })),
+          (settings.moveTags || settings.moveCounts) && h("p", { className: "text-muted mb-0" }, `Their ${[settings.moveTags && "tags, performers and studio", settings.moveCounts && "ratings and counts"].filter(Boolean).join(", ")} are merged into the one kept first.`)),
+        h(Modal.Footer, null,
+          h(Button, { variant: "secondary", onClick: () => setAsking(false) }, "Cancel"),
+          h(Button, { variant: "danger", disabled: busy, onClick: () => { setAsking(false); remove(); } }, "Remove"))));
   }
 
 
@@ -486,7 +496,7 @@
     const [canTask, setCanTask] = React.useState(false);  // StashNet has the Find duplicates task (0.26 and later)
     const [state, setState] = React.useState({});  // nothing is looked for until Run is pressed
 
-    const [settings, setSettings] = React.useState({ moveTags: true, moveCounts: true, deleteFiles: true });
+    const [settings, setSettings] = React.useState({ moveTags: true, moveCounts: true, keepSceneFiles: false });
     const [apart, setApart] = React.useState(new Set());
     React.useEffect(() => {
       (async () => {
@@ -581,7 +591,6 @@
         let left = 0;
         for (const c of g.copies) {
           try {
-            if (needsFileDelete(state.items[key(g.keep)], state.items[key(c)]) && !settings.deleteFiles) throw new Error("Not removed: an image copy only stays gone with its file deleted");
             await removeCopy(g.keep, c, settings); removed += 1;
           } catch (e) { left += 1; skipped.push(`${view(state.items[key(c)])?.title || key(c)}: ${e.message}`); }
         }
@@ -629,12 +638,12 @@
       h(Fold, {
         name: "When a copy is removed", badge: h("span", { className: "dupr-state" }, icon(SOLID.faGear || SOLID.faCog)),
         summary: [
-          settings.moveTags || settings.moveCounts ? `${[settings.moveTags && "Tags and performers", settings.moveCounts && "ratings and counts"].filter(Boolean).join(", ")} move to the keep` : "Nothing moves to the keep",
-          settings.deleteFiles ? "files are deleted" : "files stay on disk"].filter(Boolean).join(" · ").replace(/^ratings/, "Ratings"),
+          settings.moveTags || settings.moveCounts ? `${[settings.moveTags && "Tags and performers", settings.moveCounts && "ratings and counts"].filter(Boolean).join(", ")} are merged into the one kept` : "Nothing is merged",
+          settings.keepSceneFiles ? "scene copies keep their files" : "files are deleted"].filter(Boolean).join(" · ").replace(/^ratings/, "Ratings"),
       },
-        h(Row, { name: "Move tags, performers and studio to the keep" }, h(Switch, { id: "dupes-tags", on: settings.moveTags, onChange: set("moveTags") })),
-        h(Row, { name: "Move rating, O-count and play count to the keep", sub: "The highest rating; counts are added up." }, h(Switch, { id: "dupes-counts", on: settings.moveCounts, onChange: set("moveCounts") })),
-        h(Row, { name: "Delete the copies' files", sub: settings.deleteFiles ? "The files are deleted from disk." : "Off: a scene copy's file stays on disk, as an extra file of the kept scene. Image copies stay too: an image is its file, so if the file stayed, Stash's next Scan would add it back." }, h(Switch, { id: "dupes-delete", on: settings.deleteFiles, onChange: set("deleteFiles") }))),
+        h(Row, { name: "Merge tags, performers and studio", sub: "The one kept gets the copy's tags and performers as well as its own, and its studio if it has none." }, h(Switch, { id: "dupes-tags", on: settings.moveTags, onChange: set("moveTags") })),
+        h(Row, { name: "Merge rating, O-count and play count", sub: "The one kept gets the higher rating of the two, and both O-counts and play counts added together." }, h(Switch, { id: "dupes-counts", on: settings.moveCounts, onChange: set("moveCounts") })),
+        h(Row, { name: "Keep scene copies' video files", sub: "A removed copy's file is deleted from disk. With this on, a scene copy's file stays instead, as an extra file of the kept scene. Clips and pictures always go with their files: Stash's next Scan would add back a file it finds." }, h(Switch, { id: "dupes-keep-files", on: settings.keepSceneFiles, onChange: set("keepSceneFiles") }))),
 
       h("div", { className: "dupes-groups-head mt-4" },
         h("h5", { className: "mb-0" }, "Groups", h(Help, { about: "groups" })),
@@ -652,10 +661,10 @@
       h(Modal, { show: confirm, onHide: () => setConfirm(false) },
         h(Modal.Header, { closeButton: true }, h(Modal.Title, null, "Remove all copies")),
         h(Modal.Body, null,
-          h("p", null, `${copies} copies in ${groups.filter((g) => g.copies.length).length} groups are removed.`),
-          (settings.moveTags || settings.moveCounts) && h("p", null, `Their ${[settings.moveTags && "tags, performers and studio", settings.moveCounts && "ratings and counts"].filter(Boolean).join(", ")} move to the one kept in each group.`),
-          h("p", { className: "text-muted mb-0" }, settings.deleteFiles ? "Their files are deleted from disk."
-            : "Scene copies keep their files, as extra files of the kept scene. Image copies are skipped: they only stay gone with their files deleted."),
+          h("p", null, `${copies} copies in ${groups.filter((g) => g.copies.length).length} groups are removed from Stash.`),
+          (settings.moveTags || settings.moveCounts) && h("p", null, `Their ${[settings.moveTags && "tags, performers and studio", settings.moveCounts && "ratings and counts"].filter(Boolean).join(", ")} are merged into the one kept in each group.`),
+          h("p", { className: "text-muted mb-0" }, settings.keepSceneFiles ? "Their files are deleted from disk, except scene copies' files: those stay, as extra files of the kept scene."
+            : "Their files are deleted from disk."),
           h("p", { className: "text-muted mb-0 mt-2" }, "Each copy is checked against Stash first: one that's gone, isn't a video or differs in length is left alone.")),
         h(Modal.Footer, null,
           h(Button, { variant: "secondary", onClick: () => setConfirm(false) }, "Cancel"),
