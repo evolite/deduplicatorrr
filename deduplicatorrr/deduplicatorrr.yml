@@ -1,5 +1,5 @@
 name: DeDuplicatorrr
-description: "Finds what's in your library more than once, with StashNet, merges each copy into the best one and removes it: nothing is deleted until you confirm. Opened from Settings → Tools → DeDuplicatorrr. Needs StashNet with Visual search on."
+description: "Finds the best copies of your content, using machine learning. Nothing is removed until you confirm. Opened from Settings → Tools → DeDuplicatorrr. Needs StashNet with Visual search on."
 version: 0.2.0
 ui:
   javascript:

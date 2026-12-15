@@ -61,7 +61,7 @@ jobs:
           PLUGIN_ID: deduplicatorrr
           OLD_IDS: duplicatorrr
           PLUGIN_NAME: DeDuplicatorrr
-          PLUGIN_DESCRIPTION: Finds what's in your library more than once with StashNet, merges each copy into the best one and removes it after you confirm (needs StashNet)
+          PLUGIN_DESCRIPTION: Finds the best copies of your content, using machine learning (needs StashNet)
         run: |
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git config --global user.name "github-actions[bot]"
