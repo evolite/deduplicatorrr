@@ -76,10 +76,18 @@
   const fileOf = (item) => (item?.visual_files || item?.files || [])[0];
   const lengthOf = (item) => (item?.type === "marker" ? null : fileOf(item)?.duration);
   const isVideo = (item) => item && (item.type === "scene" ? Boolean(item.files?.length) : fileOf(item)?.__typename === "VideoFile");
-  function sameVideo(keep, copy) {
+  const isStill = (item) => item?.type === "image" && fileOf(item)?.__typename === "ImageFile";
+  const SAME_SHAPE = 0.03;  // a still copy has the keep's width:height within 3 %: a resize keeps it, a crop doesn't
+  function sameItem(keep, copy) {
     if (!keep || !copy) return "it's no longer in Stash";
     if (key(keep) === key(copy)) return "it's the one kept";
-    if (!isVideo(keep) || !isVideo(copy)) return "it isn't a video";
+    if (isStill(keep) && isStill(copy)) {
+      const a = fileOf(keep), b = fileOf(copy);
+      const ra = a.width / a.height, rb = b.width / b.height;
+      if (!ra || !rb || Math.abs(ra - rb) > SAME_SHAPE * Math.max(ra, rb)) return `the shapes differ (${a.width}×${a.height} and ${b.width}×${b.height})`;
+      return null;
+    }
+    if (!isVideo(keep) || !isVideo(copy)) return "one is a picture, the other a video";
     const a = lengthOf(keep), b = lengthOf(copy);
     if (!a || !b || Math.abs(a - b) > SAME_LENGTH * Math.max(a, b)) return `the lengths differ (${clock(a)} and ${clock(b)})`;
     return null;
@@ -104,7 +112,7 @@
   async function removeCopy(keepRef, copyRef, settings) {
     const now = await details([keepRef, copyRef]);
     const keep = now[key(keepRef)], copy = now[key(copyRef)];
-    const wrong = sameVideo(keep, copy);
+    const wrong = sameItem(keep, copy);
     if (wrong) throw new Error(`Not removed: ${wrong}`);
     if (needsFileDelete(keep, copy) && !settings.deleteFiles) throw new Error("Not removed: an image copy only stays gone with its file deleted");
     if (keep.type === "scene" && copy.type === "scene") {
@@ -170,7 +178,7 @@
     const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = String(s % 60).padStart(2, "0");
     return hh ? `${hh}:${String(mm).padStart(2, "0")}:${ss}` : `${mm}:${ss}`;
   };
-  const bytes = (n) => (n == null ? "" : n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`);
+  const bytes = (n) => (n == null ? "" : n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${Math.round(n / 1e6)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
   const rate = (n) => (n ? `${(n / 1e6).toFixed(1)} Mb/s` : "");
   const base = (p) => (p || "").split("/").pop();
   const folder = (p) => (p || "").split("/").slice(0, -1).join("/");
@@ -547,7 +555,7 @@
           }, label)))),
         h(Row, { name: state.groups ? (stale ? (indexChanged ? "StashNet's index has changed" : "Look in has changed") : "Looked for duplicates") : "Look for duplicates",
           sub: state.groups ? (stale ? "Run again to see what's there now." : "Run again after StashNet has indexed what's new.")
-            : "Asks StashNet which videos are the same." },
+            : "Asks StashNet which videos and pictures are the same." },
           h(Button, { variant: "primary", disabled: !scope || state.loading, onClick: run },
             state.loading ? "Running…" : state.groups ? "Run again" : "Run"))),
 

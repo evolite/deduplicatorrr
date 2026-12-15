@@ -4,7 +4,7 @@
 
 <p align="center">Finds what's in your library more than once, and removes the extra copies.</p>
 
-Duplicatorrr asks [StashNet](https://github.com/evolite/stashnet) which videos are the same, shows you each group, and only changes your library when you say so. Copies move their tags, performers, rating and counts to the one you keep. Shorter cuts get a marker where they start in the full video.
+Duplicatorrr asks [StashNet](https://github.com/evolite/stashnet) which videos and pictures are the same (also mirrored copies), shows you each group, and only changes your library when you say so. Copies move their tags, performers, rating and counts to the one you keep. Shorter cuts get a marker where they start in the full video.
 
 **Get started:** in Stash, open **Settings → Plugins → Available Plugins**, add the source `https://surging9143.codeberg.page/index.yml` and install **Duplicatorrr**. Open it from **Settings → Tools → Duplicatorrr**. It needs [StashNet](https://github.com/evolite/stashnet), from the same source, with **Visual search** on.
 
