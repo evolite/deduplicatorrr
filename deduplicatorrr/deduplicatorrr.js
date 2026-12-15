@@ -587,9 +587,18 @@
   }
 
   // Removing, as Stash's own Delete dialog asks: delete the file or not, and the generated files or not. A merged scene
-  // copy whose file stays becomes an extra file of the kept scene; any other copy is re-added at the next Scan. Delete
-  // file starts off: deleting files is what you turn on.
+  // copy whose file stays becomes an extra file of the kept scene; any other copy is re-added at the next Scan. The
+  // boxes start as Stash's own Delete dialog's do (its delete defaults); without them, Delete file starts off.
   const REMOVE_CHOICE = { deleteFile: false, deleteGenerated: true };
+  let stashDefaults = null;
+  async function removeDefaults() {
+    if (!stashDefaults) {
+      stashDefaults = gql("{ configuration { defaults { deleteFile deleteGenerated } } }")
+        .then((d) => ({ deleteFile: d.configuration.defaults.deleteFile ?? false, deleteGenerated: d.configuration.defaults.deleteGenerated ?? true }))
+        .catch(() => REMOVE_CHOICE);
+    }
+    return stashDefaults;
+  }
 
   const ids = (list) => (list || []).map((x) => x.id);
   const union = (...lists) => [...new Set(lists.flat())];
@@ -755,6 +764,7 @@
   // Stash's own Delete dialog, for removing copies: its markup, its wording and its two choices
   function RemoveDialog({ show, count, files, merged, busy, onHide, onRemove }) {
     const [choice, setChoice] = React.useState(REMOVE_CHOICE);
+    React.useEffect(() => { if (show) removeDefaults().then(setChoice); }, [show]);  // fresh each time it opens
     const flip = (name) => setChoice((c) => ({ ...c, [name]: !c[name] }));
     const one = count === 1;
     return h(Modal, { className: "ModalComponent", keyboard: false, show, onHide },
@@ -871,9 +881,10 @@
       h("div", { className: "dupes-group-actions" },
         copies.length > 0 && h(Button, { variant: "danger", disabled: busy, onClick: () => setAsking(true) },
           copies.length === 1 ? "Remove the copy…" : `Remove the ${copies.length} copies…`),
-        settings.markCuts && group.cuts.length > 0 && group.keep?.type === "scene" && h(Button, { variant: "secondary", disabled: busy || !keptAsFound, onClick: mark,
-          title: keptAsFound ? undefined : "Where a cut starts is known in the keep StashNet chose" },
-          group.cuts.length === 1 ? "Mark where the cut starts" : "Mark where the cuts start"),
+        settings.markCuts && group.cuts.length > 0 && group.keep?.type === "scene" && h("span", {
+          title: keptAsFound ? undefined : "Where a cut starts is known only in the keep StashNet chose: choose that one to mark" },
+          h(Button, { variant: "secondary", disabled: busy || !keptAsFound, onClick: mark },
+            group.cuts.length === 1 ? "Mark where the cut starts" : "Mark where the cuts start")),
         h(Button, { variant: "secondary", disabled: busy, onClick: apart }, "Not duplicates"),
         saved > 0 && h("span", { className: "small text-muted ml-auto" }, `Frees ${bytes(saved)}`)),
       h(RemoveDialog, { show: asking, count: copies.length, busy, merged: mergedLine(settings),
@@ -1057,7 +1068,7 @@
         name: "When an item is removed", badge: h("span", { className: "dupr-state" }, icon(SOLID.faGear || SOLID.faCog)),
         summary: [
           (settings.moveTags || settings.moveCounts ? `${[settings.moveTags && "Tags and performers", settings.moveCounts && "ratings and counts"].filter(Boolean).join(", ")} are merged into the one kept` : "Nothing is merged").replace(/^ratings/, "Ratings"),
-          settings.markCuts && "cuts can be marked"].filter(Boolean).join(" · "),
+          settings.markCuts ? "cuts can be marked" : "cuts aren't marked"].join(" · "),
       },
         h(Row, { bare: true, name: "Merge tags, performers and studio", sub: "The one kept gets the copy's tags and performers as well as its own, and its studio if it has none." }, h(Switch, { id: "dupes-tags", label: "Merge tags, performers and studio", on: settings.moveTags, onChange: set("moveTags") })),
         h(Row, { bare: true, name: "Merge rating, O-count and play count", sub: "The one kept keeps its own rating, or gets the copy's if it has none, as Stash's merge does; O-counts and play counts are added together." }, h(Switch, { id: "dupes-counts", label: "Merge rating, O-count and play count", on: settings.moveCounts, onChange: set("moveCounts") })),
