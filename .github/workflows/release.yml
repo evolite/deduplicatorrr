@@ -56,6 +56,7 @@ jobs:
         run: |
           node --check deduplicatorrr/deduplicatorrr.js
           python3 .stashnet/kit/sync.py --js deduplicatorrr/deduplicatorrr.js --css deduplicatorrr/deduplicatorrr.css --prefix dupr --var dupr --client deduplicatorrr/deduplicatorrr.js --check
+          python3 .stashnet/kit/file_limits.py
           rm -rf .stashnet
 
       - name: Bump version
