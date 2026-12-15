@@ -1,4 +1,4 @@
-// DeDuplicatorrr: reviews the groups StashNet's duplicates mode finds, and removes the extra copies. StashNet only
+// DeDuplicatorrr: reviews the groups StashNet's duplicates mode finds and picks the best copy; the user removes the others. StashNet only
 // finds them and never changes the library; every change is made here, with Stash's own GraphQL.
 // It trusts nothing it's told: StashNet's answer is checked against Stash before anything changes, and only Stash's
 // own GraphQL makes the changes.
