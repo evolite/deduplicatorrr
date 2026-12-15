@@ -587,8 +587,9 @@
   }
 
   // Removing, as Stash's own Delete dialog asks: delete the file or not, and the generated files or not. A merged scene
-  // copy whose file stays becomes an extra file of the kept scene; any other copy is re-added at the next Scan.
-  const DELETE_FILE = { deleteFile: true, deleteGenerated: true };
+  // copy whose file stays becomes an extra file of the kept scene; any other copy is re-added at the next Scan. Delete
+  // file starts off: deleting files is what you turn on.
+  const REMOVE_CHOICE = { deleteFile: false, deleteGenerated: true };
 
   const ids = (list) => (list || []).map((x) => x.id);
   const union = (...lists) => [...new Set(lists.flat())];
@@ -623,7 +624,7 @@
       || (keep.type === "scene" && !markerIn(keep, at, lengthOf(cut)) ? "the scene has no marker over it" : null);
   }
 
-  async function removeCopy(keepRef, copyRef, settings, choice = DELETE_FILE) {
+  async function removeCopy(keepRef, copyRef, settings, choice = REMOVE_CHOICE) {
     const now = await details([keepRef, copyRef]);
     const keep = now[key(keepRef)], copy = now[key(copyRef)];
     const wrong = copyRef.marked ? markedCut(keep, copy, copyRef.at)
@@ -753,7 +754,7 @@
   // one item of a group: its role, picture, facts; the keep is chosen here
   // Stash's own Delete dialog, for removing copies: its markup, its wording and its two choices
   function RemoveDialog({ show, count, files, merged, busy, onHide, onRemove }) {
-    const [choice, setChoice] = React.useState(DELETE_FILE);
+    const [choice, setChoice] = React.useState(REMOVE_CHOICE);
     const flip = (name) => setChoice((c) => ({ ...c, [name]: !c[name] }));
     const one = count === 1;
     return h(Modal, { className: "ModalComponent", keyboard: false, show, onHide },
