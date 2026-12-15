@@ -175,10 +175,18 @@
     return false;
   }
 
-  // the version of the plugin's latest GitHub release (`repo`), when it's newer than the one running; null otherwise.
-  // Asked of GitHub itself, since Stash's own package list only learns of one after Check for updates; the answer is
-  // kept in the browser for 12 hours.
-  const LATEST = "dupr-latest-release", LATEST_HOURS = 12;
+  // GitHub is asked rarely and briefly: an answer counts for 3 days, a failure for 1 (meanwhile Stash's package list
+  // says), and a request that takes over 3 seconds is given up. Nothing is shown when it fails.
+  const GITHUB_WAIT_MS = 3000, GITHUB_DAYS = 3, GITHUB_FAILED_DAYS = 1, DAY_MS = 864e5;
+  const github = (path) => {
+    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), GITHUB_WAIT_MS);
+    return fetch(`https://api.github.com/repos/${path}`, { signal: stop.signal }).finally(() => clearTimeout(timer));
+  };
+
+  // the version of the plugin's latest release, when it's newer than the one running; null otherwise. From GitHub's
+  // latest release (`repo`), since Stash's own package list only learns of one after Check for updates; when GitHub
+  // isn't asked or doesn't answer, from Stash's package list.
+  const LATEST = "dupr-latest-release";
   function useUpdate(repo) {
     const running = usePluginVersion();
     const [latest, setLatest] = React.useState(null);
@@ -186,14 +194,20 @@
       if (!repo) return undefined;
       let alive = true, kept = null;
       try { kept = JSON.parse(window.localStorage.getItem(LATEST) || "null"); } catch (e) { /* not kept */ }
-      if (kept?.repo === repo && Date.now() - kept.at < LATEST_HOURS * 3600e3) { setLatest(kept.version); return undefined; }
-      fetch(`https://api.github.com/repos/${repo}/releases/latest`)
-        .then((r) => (r.ok ? r.json() : null))
-        .then((release) => {
-          const version = release?.tag_name?.replace(/^v/, "") || null;
-          try { window.localStorage.setItem(LATEST, JSON.stringify({ repo, version, at: Date.now() })); } catch (e) { /* private mode */ }
-          if (alive) setLatest(version);
-        }).catch(() => {});
+      const keep = (version) => {
+        try { window.localStorage.setItem(LATEST, JSON.stringify({ repo, version, at: Date.now() })); } catch (e) { /* private mode */ }
+      };
+      const fromStash = () => gql("{ installedPackages(type: Plugin) { package_id source_package { version } } }")
+        .then(({ installedPackages }) => (installedPackages || []).find((p) => p.package_id === PLUGIN)?.source_package?.version || null);
+      const fromGitHub = () => github(`${repo}/releases/latest`)
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`GitHub answered ${r.status}`))))
+        .then((release) => { const version = release.tag_name.replace(/^v/, ""); keep(version); return version; })
+        .catch((e) => { keep(null); throw e; });  // a failure: ask again in a day
+      const age = kept?.repo === repo ? Date.now() - kept.at : Infinity;
+      const ask = kept?.version && age < GITHUB_DAYS * DAY_MS ? Promise.resolve(kept.version)
+        : !kept?.version && age < GITHUB_FAILED_DAYS * DAY_MS ? fromStash()
+          : fromGitHub().catch(fromStash);
+      ask.then((version) => { if (alive) setLatest(version); }).catch(() => {});
       return () => { alive = false; };
     }, [repo]);
     return latest && running && newer(latest, running) ? latest : null;
@@ -218,10 +232,11 @@
       try { seen = window.localStorage.getItem(SEEN); } catch (e) { return undefined; }
       if (!seen) { remember(); return undefined; }
       if (!newer(installed, seen)) return undefined;
-      fetch(`https://api.github.com/repos/${repo}/releases/tags/v${installed}`)
-        .then((r) => (r.ok ? r.json() : null))
+      // a release without Highlights counts as seen; one GitHub didn't answer for is asked again next time
+      github(`${repo}/releases/tags/v${installed}`)
+        .then((r) => (r.status === 404 ? {} : r.ok ? r.json() : Promise.reject(new Error(`GitHub answered ${r.status}`))))
         .then((release) => {
-          const list = highlights(release?.body);
+          const list = highlights(release.body);
           if (!alive) return;
           if (list.length) setNotes({ list, url: release.html_url });
           else remember();
