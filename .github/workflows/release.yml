@@ -4,6 +4,13 @@ on:
   push:
     tags:
       - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Which part of the version to raise
+        type: choice
+        options: [patch, minor, major]
+        default: patch
 
 permissions:
   contents: write
@@ -19,7 +26,26 @@ jobs:
 
       - name: Parse version
         id: ver
-        run: echo "version=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          # "Run workflow" raises the last version by the part chosen and tags it; a pushed tag is used as it is
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            last=$(git tag --list 'v*.*.*' --sort=-v:refname | head -1)
+            IFS=. read -r major minor patch <<< "${last:-v0.0.0}"
+            major=${major#v}
+            case "$BUMP" in
+              major) major=$((major + 1)); minor=0; patch=0 ;;
+              minor) minor=$((minor + 1)); patch=0 ;;
+              *) patch=$((patch + 1)) ;;
+            esac
+            tag="v$major.$minor.$patch"
+            git tag "$tag" && git push origin "$tag"
+          else
+            tag="$GITHUB_REF_NAME"
+          fi
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+          echo "version=${tag#v}" >> $GITHUB_OUTPUT
 
       - name: Check
         run: node --check deduplicatorrr/deduplicatorrr.js
@@ -49,14 +75,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete "$GITHUB_REF_NAME" --yes 2>/dev/null || true
-          gh release create "$GITHUB_REF_NAME" deduplicatorrr.zip --title "$GITHUB_REF_NAME" --generate-notes
+          gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
+          gh release create "$RELEASE_TAG" deduplicatorrr.zip --title "$RELEASE_TAG" --generate-notes
 
       - name: Update pages index
         env:
           VERSION: ${{ steps.ver.outputs.version }}
           HASH: ${{ steps.zip.outputs.hash }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ env.RELEASE_TAG }}
           CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
           PLUGIN_ID: deduplicatorrr
           OLD_IDS: duplicatorrr
