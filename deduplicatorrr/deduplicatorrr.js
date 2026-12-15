@@ -9,7 +9,7 @@
   const h = React.createElement;
   const { Link } = api.libraries.ReactRouterDOM;
   const BS = api.libraries.Bootstrap;
-  const { Button, ButtonGroup, Card, Form, Modal } = BS;
+  const { Button, Card, Form, Modal } = BS;
   const NO_TOAST = { success: () => {}, error: (e) => console.error(e) };
   const useToast = () => (api.hooks?.useToast ? api.hooks.useToast() : NO_TOAST);
 
@@ -251,7 +251,7 @@
       "aria-expanded": open, onClick: onToggle,
     }, badge, h("span", { className: "dupr-feature-name" }, name),
       h("span", { className: "text-muted dupr-feature-choice" }, summary),
-      h("span", { className: "text-muted", "aria-hidden": true }, open ? "▴" : "▾"));
+      icon(open ? SOLID.faChevronUp : SOLID.faChevronDown, { className: "text-muted", fixedWidth: true }));
   }
   function Fold({ badge, name, summary, startOpen, children }) {
     const [open, setOpen] = React.useState(Boolean(startOpen));
@@ -444,31 +444,41 @@
               percent != null && h(BS.ProgressBar, { now: percent, className: "dupr-progress", "aria-hidden": true }),
               (job.subTasks || []).slice(-1).join("") || (job.status === "READY" ? "Waiting" : null)),
             value: job.status === "STOPPING" ? "Stopping…" : percent != null ? `${percent}%` : job.status === "READY" ? "Queued" : "Running",
-          }, job.status !== "STOPPING" && h(Button, { size: "sm", variant: "secondary",
-            onClick: () => gql("mutation($id: ID!) { stopJob(job_id: $id) }", { id: job.id }).catch(() => {}) }, "Stop"));
+          }, h(Button, { className: "minimal stop", size: "sm", title: "Stop", "aria-label": "Stop", disabled: job.status === "STOPPING",
+            onClick: () => gql("mutation($id: ID!) { stopJob(job_id: $id) }", { id: job.id }).catch(() => {}) }, icon(SOLID.faTimes)));
         }),
         h("div", { className: "small text-muted dupr-tasks-link" },
           h(Link, { to: "/settings?tab=tasks" }, "All tasks and their log in Settings → Tasks"))));
   }
 
   // the theme's accent: the colour it gives Stash's primary buttons, for the keep tile and its badge
-  function useAccent() {
-    const page = React.useRef(null);
-    React.useLayoutEffect(() => {
-      const probe = document.createElement("button");
-      probe.className = "btn btn-primary";
-      probe.style.cssText = "position:absolute;visibility:hidden";
-      page.current?.appendChild(probe);
-      const colour = getComputedStyle(probe).backgroundColor;
-      probe.remove();
-      if (colour) page.current?.style.setProperty("--dupes-accent", colour);
-    }, []);
-    return page;
+  // The user's theme as Stash draws it: read once from hidden elements with Stash's own classes, and kept as variables
+  // on the page, so every colour, line and corner here follows the theme (a theme styles .btn-primary and .card,
+  // often not Bootstrap's --primary variable).
+  function readTheme(el, prefix) {
+    if (!el || el.dataset.theme) return;
+    el.dataset.theme = "read";
+    const probe = (tag, className) => {
+      const e = document.createElement(tag);
+      e.className = className;
+      e.style.cssText = "position:absolute;visibility:hidden;pointer-events:none";
+      el.appendChild(e);
+      const s = getComputedStyle(e);
+      const out = { bg: s.backgroundColor, color: s.color, border: s.borderTopColor, radius: s.borderTopLeftRadius };
+      e.remove();
+      return out;
+    };
+    const button = probe("button", "btn btn-primary"), card = probe("div", "card");
+    const vars = {
+      accent: button.bg, "accent-text": button.color, card: card.bg, line: card.border, radius: card.radius,
+      muted: probe("span", "text-muted").color, success: probe("span", "text-success").color,
+      warning: probe("span", "text-warning").color, danger: probe("span", "text-danger").color,
+    };
+    for (const [name, value] of Object.entries(vars)) if (value) el.style.setProperty(`--${prefix}-${name}`, value);
   }
 
   function DuplicatesPage() {
     const toast = useToast();
-    const page = useAccent();
     const [scope, setScope] = React.useState(null);  // what to compare: what StashNet's index holds, at first
     const [indexed, setIndexed] = React.useState(null);  // StashNet's search.types: only those can be compared
     const [canTask, setCanTask] = React.useState(false);  // StashNet has the Find duplicates task (0.26 and later)
@@ -581,10 +591,10 @@
       if (skipped.length) toast.error(`${skipped.length} not removed. ${skipped.slice(0, 3).join(" · ")}${skipped.length > 3 ? " …" : ""}`);
     }
 
-    return h("div", { className: "container-fluid dupr-page dupes-page", ref: page },
+    return h("div", { className: "container-fluid dupr-page dupes-page", ref: (el) => readTheme(el, "dupr") },
       h("div", { className: "dupr-title" },
         h("h3", null, "DeDuplicatorrr"),
-        h("div", { className: "dupr-links" }, h(Link, { to: STASHNET }, "← StashNet"), h("a", { href: DOCS, target: "_blank", rel: "noopener" }, "Docs"))),
+        h("div", { className: "dupr-links" }, h(Link, { to: STASHNET }, "← StashNet"), h("a", { href: DOCS, target: "_blank", rel: "noopener noreferrer" }, "Docs"))),
 
       h(Card, { className: "dupr-card dupes-legend mt-3" },
         [["keep", groups.length], ["copy", copies], ["cut", cuts], ["marker", markers]].map(([role, n]) =>
@@ -599,12 +609,13 @@
         h(Row, { name: "Look in", sub: "Clips and Pictures are both Images in Stash: a clip is a video there, a picture a photo. A picture is only ever a copy of another picture. Markers are never removed: they only show where a video comes from." },
           h("div", { className: "dupes-kinds" }, [KINDS.slice(0, 2), KINDS.slice(2)].map((part, n) => h("div", { key: n, className: "dupes-kind-part" },
             h("span", { className: "small text-muted dupes-kind-label" }, n === 0 ? "Images" : "Scenes"),
-            h(ButtonGroup, null, part.map(([type, label]) => h(Button, {
-              disabled: !indexed?.includes(typeOfKind(type)),
+            part.map(([type, label]) => h(Form.Check, {  // Stash's own switches, as on its Settings pages
+              key: type, type: "switch", id: `dupr-kind-${type}`, disabled: !indexed?.includes(typeOfKind(type)),
               title: indexed && !indexed.includes(typeOfKind(type)) ? "Not in StashNet's index: add it under StashNet → Features → Visual search → Index" : KIND_HINTS[type],
-              key: type, size: "sm", variant: scope?.includes(type) ? "primary" : "secondary", "aria-pressed": !!scope?.includes(type),
-              onClick: () => scope && setScope(scope.includes(type) ? scope.filter((t) => t !== type) : [...scope, type]),
-            }, icon({ clip: SOLID.faFilm, picture: SOLID.faImage, scene: SOLID.faVideo, marker: SOLID.faLocationDot || SOLID.faMapMarkerAlt }[type], { className: "mr-1" }), label))))))),
+              checked: !!scope?.includes(type),
+              onChange: () => scope && setScope(scope.includes(type) ? scope.filter((t) => t !== type) : [...scope, type]),
+              label: h(React.Fragment, null, icon({ clip: SOLID.faFilm, picture: SOLID.faImage, scene: SOLID.faVideo, marker: SOLID.faLocationDot || SOLID.faMapMarkerAlt }[type], { className: "mr-1" }), label),
+            })))))),
         h(Row, { name: state.groups ? (stale ? (indexChanged ? "StashNet's index has changed" : "Look in has changed") : "Looked for duplicates") : "Look for duplicates",
           sub: state.groups ? (stale ? "Run again to see what's there now." : "Run again after StashNet has indexed what's new.")
             : "Asks StashNet which videos and pictures are the same." },

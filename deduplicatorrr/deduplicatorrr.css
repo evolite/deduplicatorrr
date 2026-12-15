@@ -1,23 +1,24 @@
-/* DeDuplicatorrr's own layout: it doesn't rely on another plugin's styles. Colours and fonts come from Stash and the
-   user's theme. */
+/* DeDuplicatorrr's own layout: it doesn't rely on another plugin's styles. Colours, lines and corners come from the
+   user's theme: the page reads them from Stash's own .btn-primary, .card and text classes into --dupr-* variables
+   (readTheme), since themes style those rather than Bootstrap's variables. */
 .dupr-page { max-width: 1180px; padding-bottom: 2rem; }
 .dupr-title { display: flex; gap: 1rem; align-items: baseline; justify-content: space-between; }
 .dupr-version { font-size: 0.55em; font-weight: normal; }
 .dupr-links { display: flex; gap: 1rem; }
 .dupr-card { display: block; padding: 0.25rem 0.9rem; margin-bottom: 0.5rem; margin-left: 0; margin-right: 0; }
-.dupr-card > * + * { border-top: 1px solid rgba(128, 128, 128, 0.25); }
+.dupr-card > * + * { border-top: 1px solid var(--dupr-line, rgba(128,128,128,.3)); }
 .dupr-row { display: grid; grid-template-columns: 3rem minmax(0, 1fr) auto auto; gap: 0.6rem; align-items: center;
   padding: 0.5rem 0; overflow-wrap: anywhere; }
 .dupr-row-bare { grid-template-columns: minmax(0, 1fr) auto auto; }
 .dupr-value { text-align: right; font-variant-numeric: tabular-nums; }
-.dupr-actions { display: flex; gap: 0.4rem; }
+.dupr-actions { display: flex; gap: 0.5rem; }
 .dupr-actions .btn { white-space: nowrap; }
 .dupr-fold { margin: 0.75rem 0 0.5rem; }
 .dupr-feature { display: flex; gap: 0.6rem; align-items: center; width: 100%; text-align: left; padding: 0.6rem 0.9rem;
-  border-radius: 0.75rem; border: 1px solid rgba(128, 128, 128, 0.3); background: var(--card, rgba(128, 128, 128, 0.06));
+  border-radius: var(--dupr-radius, .5rem); border: 1px solid var(--dupr-line, rgba(128,128,128,.3)); background: var(--dupr-card, transparent);
   color: inherit; cursor: pointer; }
 .dupr-feature:hover, .dupr-feature.open { background: rgba(128, 128, 128, 0.12); }
-.dupr-feature.open { border-color: var(--dupes-accent, #8b5cf6); }
+.dupr-feature.open { border-color: var(--dupr-accent, currentColor); }
 .dupr-feature-name { font-weight: 600; flex: 0 0 auto; }
 .dupr-feature-choice { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dupr-progress { height: 4px; margin: 0.3rem 0; }
@@ -26,10 +27,10 @@
 .dupes-groups-head { display: flex; align-items: baseline; gap: 0.75rem; margin-bottom: 0.25rem; }
 .dupes-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 0.75rem; padding: 0.75rem 0; }
 .dupr-card > .dupes-tiles + * { border-top: 0; }
-.dupes-tile { display: flex; flex-direction: column; border: 1px solid rgba(128, 128, 128, 0.3); border-radius: 0.5rem;
-  overflow: hidden; background: rgba(128, 128, 128, 0.06); }
-.dupes-tile.keep { border-color: var(--dupes-accent, #8b5cf6); box-shadow: 0 0 0 1px var(--dupes-accent, #8b5cf6); }
-.dupes-keep-badge { background: var(--dupes-accent, #8b5cf6); color: #fff; }
+.dupes-tile { display: flex; flex-direction: column; border: 1px solid var(--dupr-line, rgba(128,128,128,.3)); border-radius: var(--dupr-radius, .5rem);
+  overflow: hidden; background: var(--dupr-card, transparent); }
+.dupes-tile.keep { border-color: var(--dupr-accent, currentColor); box-shadow: 0 0 0 1px var(--dupr-accent, currentColor); }
+.dupes-keep-badge { background: var(--dupr-accent, #137cbd); color: var(--dupr-accent-text, #fff); }
 .dupes-thumb { position: relative; aspect-ratio: 16 / 9; background: rgba(0, 0, 0, 0.35); }
 .dupes-thumb { overflow: hidden; }
 .dupes-thumb img, .dupes-thumb video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
@@ -46,5 +47,6 @@
 
 /* Look in: Clips and Pictures under "Images", Scenes and Markers under "Scenes" */
 .dupes-kinds { display: flex; flex-wrap: wrap; gap: 1rem; justify-content: flex-end; }
-.dupes-kind-part { display: flex; flex-direction: column; align-items: flex-start; gap: 0.2rem; }
+.dupes-kind-part { display: flex; flex-direction: column; align-items: flex-start; gap: 0.25rem; }
+.dupes-kind-part .custom-switch { white-space: nowrap; }
 .dupes-kind-label { text-transform: uppercase; letter-spacing: 0.04em; font-size: 0.7rem; }
