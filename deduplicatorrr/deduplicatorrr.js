@@ -153,11 +153,11 @@
 
   // the page's name, a link to the plugin's other page, and its docs
   // the version comes from the plugin's own answer (health), so a screenshot shows what actually runs. With `repo`
-  // (its GitHub repo, "owner/name"): a newer release says so beside it, linking to Settings → Plugins, and once after
-  // an update What's new shows the release's Highlights. Both ask GitHub: the plugin's .yml needs
-  // `ui: csp: connect-src: [https://api.github.com]`.
+  // (its GitHub repo, "owner/name"), once after an update What's new shows the release's Highlights; that asks GitHub,
+  // so the plugin's .yml needs `ui: csp: connect-src: [https://api.github.com]`. A newer version in the plugin's
+  // source says so beside the version, linking to Settings → Plugins, where Stash installs it.
   function Title({ text, docs, to, toLabel, version, repo }) {
-    const update = useUpdate(repo);
+    const update = useUpdate();
     return h("div", { className: "dupr-title" },
       h("h3", null, text, version && h("small", { className: "text-muted dupr-version" }, ` ${version}`),
         update && h("small", { className: "dupr-version" }, " · ",
@@ -175,41 +175,27 @@
     return false;
   }
 
-  // GitHub is asked rarely and briefly: an answer counts for 3 days, a failure for 1 (meanwhile Stash's package list
-  // says), and a request that takes over 3 seconds is given up. Nothing is shown when it fails.
-  const GITHUB_WAIT_MS = 3000, GITHUB_DAYS = 3, GITHUB_FAILED_DAYS = 1, DAY_MS = 864e5;
+  // GitHub is asked rarely and briefly, only for What's new: a request that takes over 3 seconds is given up, and
+  // nothing is shown when it fails.
+  const GITHUB_WAIT_MS = 3000;
   const github = (path) => {
     const stop = new AbortController(), timer = setTimeout(() => stop.abort(), GITHUB_WAIT_MS);
     return fetch(`https://api.github.com/repos/${path}`, { signal: stop.signal }).finally(() => clearTimeout(timer));
   };
 
-  // the version of the plugin's latest release, when it's newer than the one running; null otherwise. From GitHub's
-  // latest release (`repo`), since Stash's own package list only learns of one after Check for updates; when GitHub
-  // isn't asked or doesn't answer, from Stash's package list.
-  const LATEST = "dupr-latest-release";
-  function useUpdate(repo) {
+  // the version the plugin's source (its plugin index) has, when it's newer than the one running; null otherwise.
+  // Asking Stash for source_package makes it check the index there and then (its plugins page only asks once you
+  // press Check for updates).
+  function useUpdate() {
     const running = usePluginVersion();
     const [latest, setLatest] = React.useState(null);
     React.useEffect(() => {
-      if (!repo) return undefined;
-      let alive = true, kept = null;
-      try { kept = JSON.parse(window.localStorage.getItem(LATEST) || "null"); } catch (e) { /* not kept */ }
-      const keep = (version) => {
-        try { window.localStorage.setItem(LATEST, JSON.stringify({ repo, version, at: Date.now() })); } catch (e) { /* private mode */ }
-      };
-      const fromStash = () => gql("{ installedPackages(type: Plugin) { package_id source_package { version } } }")
-        .then(({ installedPackages }) => (installedPackages || []).find((p) => p.package_id === PLUGIN)?.source_package?.version || null);
-      const fromGitHub = () => github(`${repo}/releases/latest`)
-        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`GitHub answered ${r.status}`))))
-        .then((release) => { const version = release.tag_name.replace(/^v/, ""); keep(version); return version; })
-        .catch((e) => { keep(null); throw e; });  // a failure: ask again in a day
-      const age = kept?.repo === repo ? Date.now() - kept.at : Infinity;
-      const ask = kept?.version && age < GITHUB_DAYS * DAY_MS ? Promise.resolve(kept.version)
-        : !kept?.version && age < GITHUB_FAILED_DAYS * DAY_MS ? fromStash()
-          : fromGitHub().catch(fromStash);
-      ask.then((version) => { if (alive) setLatest(version); }).catch(() => {});
+      let alive = true;
+      gql("{ installedPackages(type: Plugin) { package_id source_package { version } } }").then(({ installedPackages }) => {
+        if (alive) setLatest((installedPackages || []).find((p) => p.package_id === PLUGIN)?.source_package?.version || null);
+      }).catch(() => {});
       return () => { alive = false; };
-    }, [repo]);
+    }, []);
     return latest && running && newer(latest, running) ? latest : null;
   }
 

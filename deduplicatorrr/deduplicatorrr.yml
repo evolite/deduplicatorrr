@@ -8,4 +8,4 @@ ui:
     - deduplicatorrr.css
   csp:
     connect-src:
-      - https://api.github.com  # the title asks GitHub for the latest release and its Highlights
+      - https://api.github.com  # What's new: the release's Highlights
