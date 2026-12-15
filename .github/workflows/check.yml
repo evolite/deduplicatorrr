@@ -11,7 +11,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      # the tool-page kit's copy (between the stash-tool-kit markers) must be what StashNet's kit makes now
+      # the tool-page kit's copy (between the stash-tool-kit markers) must be what StashNet's kit makes now, and
+      # deduplicatorrr.js what its parts in deduplicatorrr/page/ make (StashNet's kit/build_page.py)
       - uses: actions/checkout@v7
         with:
           repository: evolite/stashnet
@@ -20,5 +21,6 @@ jobs:
       - name: Check
         run: |
           node --check deduplicatorrr/deduplicatorrr.js
-          python3 .stashnet/kit/sync.py --js deduplicatorrr/deduplicatorrr.js --css deduplicatorrr/deduplicatorrr.css --prefix dupr --var dupr --client deduplicatorrr/deduplicatorrr.js --check
+          python3 .stashnet/kit/sync.py --js deduplicatorrr/page/core.js --css deduplicatorrr/deduplicatorrr.css --prefix dupr --var dupr --client deduplicatorrr/page/core.js --check
+          python3 .stashnet/kit/build_page.py deduplicatorrr/deduplicatorrr.js --check
           python3 .stashnet/kit/file_limits.py

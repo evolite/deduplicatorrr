@@ -1,0 +1,14 @@
+# DeDuplicatorrr's page script (deduplicatorrr/deduplicatorrr.js) is built from these parts, in this order, by
+# StashNet's kit/build_page.py: edit a part, then run `python3 <stashnet>/kit/build_page.py deduplicatorrr/deduplicatorrr.js`
+# and commit both. They share one function's scope: core.js opens it, page.js closes it.
+
+# the page's start, the tool-page kit and StashNet client (copied in by kit/sync.py), what Stash says about items
+core.js
+# StashNet's answer and each copy checked against what Stash says now
+checks.js
+# removing a copy and marking a cut, with Stash's own GraphQL
+removing.js
+# the groups: what's remembered, each item's tile and a group's choices
+groups.js
+# the page: Run, the groups to review, removing them all, its route and Settings → Tools entry
+page.js
