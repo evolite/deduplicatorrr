@@ -481,7 +481,8 @@
         setState({ error: "Nothing to compare: choose Images or Scenes. Markers only show where a video comes from." });
         return;
       }
-      setState({ loading: true, since: Date.now() });
+      const started = Date.now();
+      setState({ loading: true, since: started });
       setDone(new Set());
       setIndexChanged(false);
       const of = scope.filter((t) => t !== "marker");
@@ -501,7 +502,7 @@
         const found = groups.map((g) => ({ ...g, keep: there(g.keep) ? g.keep : null, copies: g.copies.filter(there),
           cuts: g.cuts.filter(there), markers: g.markers.filter(there) }))
           .filter((g) => (g.keep && g.copies.length + g.cuts.length + g.markers.length) || (!g.keep && g.markers.length > 1));
-        setState({ groups: found, items, scope: scope.join() });
+        setState({ groups: found, items, scope: scope.join(), took: (Date.now() - started) / 1000 });
       } catch (e) {
         setState({ error: e.message });
       }
@@ -590,7 +591,8 @@
 
       h("div", { className: "dupes-groups-head mt-4" },
         h("h5", { className: "mb-0" }, "Groups", h(Help, { about: "groups" })),
-        state.groups && h("span", { className: "text-muted" }, `${groups.length} to review`),
+        state.groups && h("span", { className: "text-muted" }, `${groups.length} to review`,
+          state.took != null && ` · found in ${state.took < 60 ? `${Math.max(1, Math.round(state.took))} s` : clock(state.took)}`),
         copies > 0 && h(Button, { variant: "secondary", size: "sm", className: "ml-auto", onClick: () => setConfirm(true) }, `Remove all ${copies} copies…`)),
 
       state.loading && h(Waiting, { since: state.since }),
