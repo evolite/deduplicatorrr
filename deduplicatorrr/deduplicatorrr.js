@@ -66,8 +66,9 @@
     const inScope = (r) => r && scope.includes(r.type);
     return answer.groups.map((g) => ({
       keep: inScope(ref(g.keep)) ? ref(g.keep) : null,
-      copies: (g.copies || []).map(ref).filter(inScope),
-      cuts: (g.cuts || []).map((c) => (ref(c) && Number.isFinite(c.at) && c.at >= 0 ? { ...ref(c), at: c.at } : null)).filter(inScope),
+      copies: (g.copies || []).map((c) => ref(c) && { ...ref(c), ...(c.mirrored === true ? { mirrored: true } : {}) }).filter(inScope),
+      cuts: (g.cuts || []).map((c) => (ref(c) && Number.isFinite(c.at) && c.at >= 0
+        ? { ...ref(c), at: c.at, ...(c.mirrored === true ? { mirrored: true } : {}) } : null)).filter(inScope),
       markers: (g.markers || []).map(ref).filter((r) => r && r.type === "marker"),
     })).filter((g) => (g.keep && g.copies.length + g.cuts.length + g.markers.length) || (!g.keep && g.markers.length > 1));
   }
@@ -103,6 +104,33 @@
     return bits <= STASH_AGREES;
   }
 
+  // What a copy's tile says about how it differs from the one kept: from StashNet's mirrored flag and the files' own
+  // fields, nothing fetched. Each is [label, tooltip, className].
+  const extension = (item) => (fileOf(item)?.path || "").split(".").pop().toLowerCase();
+  function chipsOf(keep, copy, mirrored, whole) {
+    const a = fileOf(keep), b = fileOf(copy);
+    if (!a || !b) return [];
+    const chips = [];
+    if (mirrored) chips.push(["Mirrored", "The picture is flipped left to right"]);
+    const resized = a.width && b.width && (a.width !== b.width || a.height !== b.height);
+    if (resized) chips.push(["Resized", `${b.width}×${b.height} against ${a.width}×${a.height}`]);
+    else if (isVideo(copy) ? a.bit_rate && b.bit_rate && Math.abs(a.bit_rate - b.bit_rate) > 0.1 * Math.max(a.bit_rate, b.bit_rate)
+      : a.size && b.size && Math.abs(a.size - b.size) > 0.05 * Math.max(a.size, b.size)) {
+      chips.push([isVideo(copy) ? "Re-encoded" : "Re-saved", "The same size of picture, saved at another quality"]);
+    }
+    if (extension(keep) && extension(copy) && extension(keep) !== extension(copy)) {
+      chips.push(["Other format", `.${extension(copy)} against .${extension(keep)}`]);
+    }
+    const gap = whole && isVideo(copy) ? Math.round((lengthOf(copy) || 0) - (lengthOf(keep) || 0)) : 0;
+    if (gap) chips.push([`${gap < 0 ? "Shorter" : "Longer"} by ${clock(Math.abs(gap))}`, "A few seconds more or less at the start or end"]);
+    const agrees = whole ? stashAgrees(keep, copy) : null;  // a phash is of a whole video: a cut never matches
+    if (agrees != null) {
+      chips.push(agrees ? ["Stash's phash agrees", "Stash's own perceptual hash of the two files is nearly the same", "text-success"]
+        : ["Stash's phash differs", "Stash's own perceptual hash of the two files differs. That's common for real copies too: Stash hashes frames spread over the whole video, so a copy a few seconds shorter, or a mirrored one, hashes differently"]);
+    }
+    return chips;
+  }
+
   // Removing, as Stash's own Delete dialog asks: delete the file or not, and the generated files or not. A merged scene
   // copy whose file stays becomes an extra file of the kept scene; any other copy is re-added at the next Scan.
   const DELETE_FILE = { deleteFile: true, deleteGenerated: true };
@@ -127,21 +155,26 @@
   const MARKER_LENGTH = 20;
   const markerIn = (scene, at, length) => (scene?.scene_markers || []).find((m) =>
     m.seconds <= at + length && (m.end_seconds ?? m.seconds + MARKER_LENGTH) >= at);
-  function markedCut(keep, cut, at) {
-    if (!keep || !cut) return "it's no longer in Stash";
-    if (!isVideo(keep) || !isVideo(cut)) return "one of them isn't a video";
-    const length = lengthOf(cut), whole = lengthOf(keep);
-    if (!length || !whole || length >= whole || !(at >= 0) || at + length > whole + 2) return "it doesn't fit inside the keep";
-    if (keep.type === "scene" && !markerIn(keep, at, length)) return "the scene has no marker over it";
+  // `cut` sits inside `whole` from `at` seconds: both videos, the cut shorter
+  function fitsInside(whole, cut, at) {
+    if (!whole || !cut) return "it's no longer in Stash";
+    if (!isVideo(whole) || !isVideo(cut)) return "one of them isn't a video";
+    const length = lengthOf(cut), all = lengthOf(whole);
+    if (!length || !all || length >= all || !(at >= 0) || at + length > all + 2) return "the shorter one doesn't fit inside it";
     return null;
+  }
+  function markedCut(keep, cut, at) {
+    return fitsInside(keep, cut, at)
+      || (keep.type === "scene" && !markerIn(keep, at, lengthOf(cut)) ? "the scene has no marker over it" : null);
   }
 
   async function removeCopy(keepRef, copyRef, settings, choice = DELETE_FILE) {
     const now = await details([keepRef, copyRef]);
     const keep = now[key(keepRef)], copy = now[key(copyRef)];
-    const wrong = copyRef.marked ? markedCut(keep, copy, copyRef.at) : sameItem(keep, copy);
+    const wrong = copyRef.marked ? markedCut(keep, copy, copyRef.at)
+      : copyRef.holds ? fitsInside(copy, keep, copyRef.at) : sameItem(keep, copy);
     if (wrong) throw new Error(`Not removed: ${wrong}`);
-    if (keep.type === "scene" && copy.type === "scene" && !copyRef.marked) {
+    if (keep.type === "scene" && copy.type === "scene" && !copyRef.marked && !copyRef.holds) {
       // Stash's own merge: the copy's file becomes an extra file of the keep, so a Scan doesn't bring it back
       await gql("mutation($i: SceneMergeInput!) { sceneMerge(input: $i) { id } }", { i: {
         source: [copy.id], destination: keep.id, values: moved(keep, copy, settings),
@@ -319,7 +352,7 @@
     : null;
   const filesOf = (item) => (item?.files || item?.visual_files || []).map((f) => f.path).filter(Boolean);
 
-  function Tile({ item, role, at, keep, onKeep, better, agrees, marked }) {
+  function Tile({ item, role, at, keep, onKeep, better, chips, marked, holds }) {
     const v = view(item);
     if (!v) return null;
     return h("div", { className: `dupes-tile${keep ? " keep" : ""}` },
@@ -328,17 +361,15 @@
         h(Link, { to: v.link, className: "dupes-title", title: v.title }, v.title),
         h("div", { className: "small text-muted" }, TYPE_NAMES[kindOf(item)], item.type === "image" && " · an Image in Stash",
           role === "cut" && ` · starts at ${clock(at)} in the keep`,
-          marked && ` · from ${clock(at)} in the keep${marked === "marked" ? ", already marked" : ", all of it"}`),
+          marked && ` · from ${clock(at)} in the keep${marked === "marked" ? ", already marked" : ", all of it"}`,
+          holds && ` · has all of the one kept, from ${clock(at)}`),
+        chips?.length > 0 && h("div", { className: "dupes-chips" }, chips.map(([label, tip, className]) =>
+          h("span", { key: label, className: `dupes-chip small${className ? ` ${className}` : ""}`, title: tip }, label))),
         h("dl", { className: "dupes-facts" }, v.facts.filter(([, value]) => value).map(([name, value]) => h(React.Fragment, { key: name },
           h("dt", { className: "text-muted" }, name),
           h("dd", { className: better?.[name] === false ? "text-muted" : "" }, value)))),
         v.path && h("div", { className: "small text-muted dupes-path", title: v.path }, folder(v.path)),
-        agrees != null && h("div", {
-          className: `small ${agrees ? "text-success" : "text-muted"}`,
-          title: agrees ? "Stash's own perceptual hash of the two files is nearly the same"
-            : "Stash's own perceptual hash of the two files differs. That's common for real copies too: Stash hashes frames spread over the whole video, so a copy a few seconds shorter, or a mirrored one, hashes differently",
-        }, agrees ? "Stash's phash agrees" : "Stash's phash differs"),
-        role !== "marker" && !marked && h(Form.Check, {
+        role !== "marker" && h(Form.Check, {
           type: "radio", id: `keep-${key(item)}`, name: `keep-of-${onKeep.group}`, checked: keep,
           onChange: () => onKeep(item), label: keep ? "Keeping this one" : "Keep this one instead", className: "mt-2",
         })));
@@ -357,9 +388,18 @@
   function Group({ group, items, index, settings, onDone, onApart }) {
     const toast = useToast();
     const members = [group.keep, ...group.copies].filter(Boolean);
+    const pieces = [...group.copies.filter((c) => c.marked), ...group.cuts];  // shorter parts of the keep, from `at`
     const [keepKey, setKeep] = React.useState(group.keep ? key(group.keep) : null);
     const keepItem = items[keepKey];
-    const copies = members.filter((m) => key(m) !== keepKey);
+    // keeping a shorter part: the keep and its whole copies become copies that hold it, from where it starts;
+    // the other parts stay cuts
+    const keepRef = [...members, ...group.cuts].find((m) => key(m) === keepKey);
+    const keptPart = pieces.includes(keepRef);
+    const copies = keptPart
+      ? members.filter((m) => !m.marked).map((m) => ({ type: m.type, id: m.id, holds: true, at: keepRef.at, mirrored: m.mirrored }))
+      : members.filter((m) => key(m) !== keepKey);
+    const cuts = keptPart ? pieces.filter((c) => key(c) !== keepKey) : group.cuts;
+    const flipped = (ref) => Boolean(ref.mirrored) !== Boolean(keepRef?.mirrored);  // StashNet's flag is against its keep
     const keepView = view(keepItem);
     const choose = (item) => setKeep(key(item));
     choose.group = index;
@@ -384,7 +424,7 @@
       for (const c of group.cuts) results.push(await markCut(group.keep, c, c.at));
       return results.every((r) => r === "already marked") ? "Already marked" : null;
     }, `Marked where ${group.cuts.length === 1 ? "the cut starts" : "the cuts start"} in “${title}”`);
-    const apart = () => run(() => onApart([...copies, ...group.cuts, ...group.markers].map((m) => pair(keepItem || group.markers[0], m))),
+    const apart = () => run(() => onApart([...copies, ...cuts, ...group.markers].map((m) => pair(keepItem || group.markers[0], m))),
       "Remembered: these aren't duplicates");
     const saved = copies.reduce((sum, c) => sum + (view(items[key(c)])?.size || 0), 0);
 
@@ -395,9 +435,9 @@
     },
       h("div", { className: "dupes-tiles" },
         keepItem && h(Tile, { item: keepItem, role: "keep", keep: true, onKeep: choose }),
-        copies.map((c) => h(Tile, { key: key(c), item: items[key(c)], role: "copy", onKeep: choose, better: compare(keepView, view(items[key(c)])), marked: c.marked, at: c.at,
-          agrees: c.marked ? null : stashAgrees(keepItem, items[key(c)]) })),  // a phash is of a whole video: a cut never matches
-        group.cuts.map((c) => h(Tile, { key: key(c), item: items[key(c)], role: "cut", at: c.at, onKeep: choose })),
+        copies.map((c) => h(Tile, { key: key(c), item: items[key(c)], role: "copy", onKeep: choose, better: compare(keepView, view(items[key(c)])), marked: c.marked, holds: c.holds, at: c.at,
+          chips: chipsOf(keepItem, items[key(c)], flipped(c), !c.marked && !c.holds) })),
+        cuts.map((c) => h(Tile, { key: key(c), item: items[key(c)], role: "cut", at: c.at, onKeep: choose })),
         group.markers.map((m) => h(Tile, { key: key(m), item: items[key(m)], role: "marker", onKeep: choose }))),
       h("div", { className: "dupes-group-actions" },
         copies.length > 0 && h(Button, { variant: "danger", disabled: busy, onClick: () => setAsking(true) },

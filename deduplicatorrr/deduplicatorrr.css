@@ -51,3 +51,12 @@
 .dupes-kind-part .custom-switch { white-space: nowrap; }
 .dupes-kind-label { text-transform: uppercase; letter-spacing: 0.04em; font-size: 0.7rem; }
 .dupes-files { padding-left: 1.25rem; overflow-wrap: anywhere; }
+.dupes-chips { display: flex; flex-wrap: wrap; gap: 0.25rem; margin: 0.35rem 0 0.15rem; }
+.dupes-chip {
+  border: 1px solid var(--dupr-line, rgba(255, 255, 255, 0.15));
+  border-radius: calc(var(--dupr-radius, 0.25rem) / 2);
+  padding: 0 0.4rem;
+  color: var(--dupr-muted, #8a9ba8);
+  cursor: default;
+}
+.dupes-chip.text-success { color: var(--dupr-success, #0f9960); border-color: currentColor; }
