@@ -41,7 +41,7 @@
   // what each item looks like, from Stash: one query per type
   const FIELDS = {
     image: ["findImages", "images", "id title rating100 o_counter studio { id } tags { id } performers { id } paths { thumbnail preview } visual_files { __typename ... on VideoFile { id path duration width height bit_rate size fingerprints { type value } } ... on ImageFile { id path width height size fingerprints { type value } } }"],
-    scene: ["findScenes", "scenes", "id title rating100 o_counter play_count studio { id } tags { id } performers { id } scene_markers { seconds } paths { screenshot preview } files { id path duration width height bit_rate size fingerprints { type value } }"],
+    scene: ["findScenes", "scenes", "id title rating100 o_counter play_count studio { id } tags { id } performers { id } scene_markers { seconds end_seconds } paths { screenshot preview } files { id path duration width height bit_rate size fingerprints { type value } }"],
     marker: ["findSceneMarkers", "scene_markers", "id title seconds end_seconds screenshot preview primary_tag { name } scene { id title files { duration width height } }"],
   };
   async function details(refs) {
@@ -120,13 +120,28 @@
     return input;
   }
 
+  // a cut of a scene that already has a marker over part of the cut adds nothing: the scene has it, and the moment is
+  // marked. A marker without an end runs MARKER_LENGTH seconds, as StashNet takes it.
+  const MARKER_LENGTH = 20;
+  const markerIn = (scene, at, length) => (scene?.scene_markers || []).find((m) =>
+    m.seconds <= at + length && (m.end_seconds ?? m.seconds + MARKER_LENGTH) >= at);
+  function markedCut(keep, cut, at) {
+    if (!keep || !cut) return "it's no longer in Stash";
+    if (keep.type !== "scene") return "the keep isn't a scene";
+    if (!isVideo(cut)) return "it isn't a video";
+    const length = lengthOf(cut), whole = lengthOf(keep);
+    if (!length || !whole || length >= whole || !(at >= 0) || at + length > whole + 2) return "it doesn't fit inside the scene";
+    if (!markerIn(keep, at, length)) return "the scene has no marker over it";
+    return null;
+  }
+
   async function removeCopy(keepRef, copyRef, settings) {
     const now = await details([keepRef, copyRef]);
     const keep = now[key(keepRef)], copy = now[key(copyRef)];
-    const wrong = sameItem(keep, copy);
+    const wrong = copyRef.marked ? markedCut(keep, copy, copyRef.at) : sameItem(keep, copy);
     if (wrong) throw new Error(`Not removed: ${wrong}`);
-    if (needsFileDelete(keep, copy) && !settings.deleteFiles) throw new Error("Not removed: an image copy only stays gone with its file deleted");
-    if (keep.type === "scene" && copy.type === "scene") {
+    if ((copyRef.marked || needsFileDelete(keep, copy)) && !settings.deleteFiles) throw new Error("Not removed: it only stays gone with its file deleted");
+    if (keep.type === "scene" && copy.type === "scene" && !copyRef.marked) {
       // Stash's own merge: the copy's file becomes an extra file of the keep, so a Scan doesn't bring it back
       await gql("mutation($i: SceneMergeInput!) { sceneMerge(input: $i) { id } }", { i: {
         source: [copy.id], destination: keep.id, values: moved(keep, copy, settings),
@@ -265,7 +280,7 @@
   // one badge per role, the same on the tiles, the group lines and the legend
   const ROLES = {
     keep: [null, "Keep", "The one that stays: the longest, then the best quality. Choose another with Keep this one instead."],
-    copy: ["warning", "Copy", "The same video, within 10 % of the keep's length, or the same picture. It's removed; what's on it moves to the keep."],
+    copy: ["warning", "Copy", "The same video, within 10 % of the keep's length, or the same picture; or a cut of a scene that has a marker over it. It's removed; what's on it moves to the keep."],
     cut: ["info", "Cut", "A shorter part of the keep, from where it says. A marker is added there; nothing is removed."],
     marker: ["secondary", "Marker", "A marker showing the same moment. Never removed."],
   };
@@ -275,7 +290,7 @@
   }
 
   // one item of a group: its role, picture, facts; the keep is chosen here
-  function Tile({ item, role, at, keep, onKeep, better, agrees }) {
+  function Tile({ item, role, at, keep, onKeep, better, agrees, marked }) {
     const v = view(item);
     if (!v) return null;
     return h("div", { className: `dupes-tile${keep ? " keep" : ""}` },
@@ -283,7 +298,8 @@
       h("div", { className: "dupes-tile-body" },
         h(Link, { to: v.link, className: "dupes-title", title: v.title }, v.title),
         h("div", { className: "small text-muted" }, TYPE_NAMES[kindOf(item)], item.type === "image" && " · an Image in Stash",
-          role === "cut" && ` · starts at ${clock(at)} in the keep`),
+          role === "cut" && ` · starts at ${clock(at)} in the keep`,
+          marked && ` · from ${clock(at)} in the keep, already marked`),
         h("dl", { className: "dupes-facts" }, v.facts.filter(([, value]) => value).map(([name, value]) => h(React.Fragment, { key: name },
           h("dt", { className: "text-muted" }, name),
           h("dd", { className: better?.[name] === false ? "text-muted" : "" }, value)))),
@@ -293,7 +309,7 @@
           title: agrees ? "Stash's own perceptual hash of the two files is nearly the same"
             : "Stash's own perceptual hash of the two files differs. That's common for real copies too: Stash hashes frames spread over the whole video, so a copy a few seconds shorter, or a mirrored one, hashes differently",
         }, agrees ? "Stash's phash agrees" : "Stash's phash differs"),
-        role !== "marker" && h(Form.Check, {
+        role !== "marker" && !marked && h(Form.Check, {
           type: "radio", id: `keep-${key(item)}`, name: `keep-of-${onKeep.group}`, checked: keep,
           onChange: () => onKeep(item), label: keep ? "Keeping this one" : "Keep this one instead", className: "mt-2",
         })));
@@ -324,7 +340,7 @@
       group.markers.length && `${group.markers.length} ${group.markers.length === 1 ? "marker" : "markers"}`].filter(Boolean);
     const [busy, setBusy] = React.useState(false);
     const keptAsFound = keepKey === (group.keep && key(group.keep));  // cut positions are into StashNet's keep
-    const blocked = copies.some((c) => needsFileDelete(keepItem, items[key(c)])) && !settings.deleteFiles;
+    const blocked = copies.some((c) => c.marked || needsFileDelete(keepItem, items[key(c)])) && !settings.deleteFiles;
     async function run(work, done) {
       setBusy(true);
       try { toast.success(await work() || done); onDone(index); }
@@ -350,8 +366,8 @@
     },
       h("div", { className: "dupes-tiles" },
         keepItem && h(Tile, { item: keepItem, role: "keep", keep: true, onKeep: choose }),
-        copies.map((c) => h(Tile, { key: key(c), item: items[key(c)], role: "copy", onKeep: choose, better: compare(keepView, view(items[key(c)])),
-          agrees: stashAgrees(keepItem, items[key(c)]) })),
+        copies.map((c) => h(Tile, { key: key(c), item: items[key(c)], role: "copy", onKeep: choose, better: compare(keepView, view(items[key(c)])), marked: c.marked, at: c.at,
+          agrees: c.marked ? null : stashAgrees(keepItem, items[key(c)]) })),  // a phash is of a whole video: a cut never matches
         group.cuts.map((c) => h(Tile, { key: key(c), item: items[key(c)], role: "cut", at: c.at, onKeep: choose })),
         group.markers.map((m) => h(Tile, { key: key(m), item: items[key(m)], role: "marker", onKeep: choose }))),
       h("div", { className: "dupes-group-actions" },
@@ -362,7 +378,7 @@
           title: keptAsFound ? undefined : "Where a cut starts is known in the keep StashNet chose" },
           group.cuts.length === 1 ? "Mark where the cut starts" : "Mark where the cuts start"),
         h(Button, { variant: "secondary", disabled: busy, onClick: apart }, "Not duplicates"),
-        blocked && h("span", { className: "small text-muted" }, "Image copies need Delete the copies' files: Stash adds a file it finds again."),
+        blocked && h("span", { className: "small text-muted" }, "These copies need Delete the copies' files: Stash adds a file it finds again."),
         saved > 0 && h("span", { className: "small text-muted ml-auto" }, `Frees ${bytes(saved)}${settings.deleteFiles ? "" : " once the files are deleted"}`)));
   }
 
@@ -508,6 +524,14 @@
         const there = (r) => r && items[key(r)] && scope.includes(kindOf(items[key(r)]));
         const found = groups.map((g) => ({ ...g, keep: there(g.keep) ? g.keep : null, copies: g.copies.filter(there),
           cuts: g.cuts.filter(there), markers: g.markers.filter(there) }))
+          .map((g) => {
+            const keep = g.keep && items[key(g.keep)];
+            if (keep?.type !== "scene") return g;
+            const marked = g.cuts.filter((c) => !markedCut(keep, items[key(c)], c.at));
+            return { ...g, copies: [...g.copies, ...marked.map((c) => ({ ...c, marked: true }))],
+              cuts: g.cuts.filter((c) => !marked.includes(c)),
+              markers: g.markers.filter((m) => String(items[key(m)]?.scene?.id) !== String(keep.id)) };
+          })
           .filter((g) => (g.keep && g.copies.length + g.cuts.length + g.markers.length) || (!g.keep && g.markers.length > 1));
         setState({ groups: found, items, scope: scope.join(), took: (Date.now() - started) / 1000 });
       } catch (e) {
