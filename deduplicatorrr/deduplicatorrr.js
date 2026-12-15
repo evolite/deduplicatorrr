@@ -103,9 +103,9 @@
     return bits <= STASH_AGREES;
   }
 
-  // a removed copy goes with its file. Only a scene copy merged into a kept scene can keep its file, as an extra file
-  // of that scene (keepSceneFiles); an image is its file, so if the file stayed, Stash's next Scan would add it back.
-  const keepsFile = (keep, copy, settings) => Boolean(settings.keepSceneFiles && keep?.type === "scene" && copy?.type === "scene");
+  // Removing, as Stash's own Delete dialog asks: delete the file or not, and the generated files or not. A merged scene
+  // copy whose file stays becomes an extra file of the kept scene; any other copy is re-added at the next Scan.
+  const DELETE_FILE = { deleteFile: true, deleteGenerated: true };
 
   const ids = (list) => (list || []).map((x) => x.id);
   const union = (...lists) => [...new Set(lists.flat())];
@@ -117,7 +117,7 @@
       input.performer_ids = union(ids(keep.performers), ids(copy.performers));
       if (!keep.studio && copy.studio) input.studio_id = copy.studio.id;
     }
-    if (settings.moveCounts && (copy.rating100 || 0) > (keep.rating100 || 0)) input.rating100 = copy.rating100;
+    if (settings.moveCounts && !keep.rating100 && copy.rating100) input.rating100 = copy.rating100;  // Stash's merge: the kept one's own rating, else the copy's
     return input;
   }
 
@@ -136,7 +136,7 @@
     return null;
   }
 
-  async function removeCopy(keepRef, copyRef, settings) {
+  async function removeCopy(keepRef, copyRef, settings, choice = DELETE_FILE) {
     const now = await details([keepRef, copyRef]);
     const keep = now[key(keepRef)], copy = now[key(copyRef)];
     const wrong = copyRef.marked ? markedCut(keep, copy, copyRef.at) : sameItem(keep, copy);
@@ -146,7 +146,7 @@
       await gql("mutation($i: SceneMergeInput!) { sceneMerge(input: $i) { id } }", { i: {
         source: [copy.id], destination: keep.id, values: moved(keep, copy, settings),
         play_history: settings.moveCounts, o_history: settings.moveCounts } });
-      if (!keepsFile(keep, copy, settings)) await gql("mutation($i: [ID!]!) { deleteFiles(ids: $i) }", { i: ids(copy.files) });
+      if (choice.deleteFile) await gql("mutation($i: [ID!]!) { deleteFiles(ids: $i) }", { i: ids(copy.files) });
       return;
     }
     const update = keep.type === "scene" ? "sceneUpdate(input: $i) { id }" : "imageUpdate(input: $i) { id }";
@@ -155,7 +155,7 @@
     if (os && keep.type === "scene") await gql("mutation($i: ID!, $n: [Timestamp!]) { sceneAddO(id: $i, times: $n) { count } }", { i: keep.id, n: Array(os).fill(new Date().toISOString()) });
     for (let n = 0; os && keep.type === "image" && n < os; n++) await gql("mutation($i: ID!) { imageIncrementO(id: $i) }", { i: keep.id });
     const destroy = copy.type === "scene" ? ["sceneDestroy", "SceneDestroyInput"] : ["imageDestroy", "ImageDestroyInput"];
-    await gql(`mutation($i: ${destroy[1]}!) { ${destroy[0]}(input: $i) }`, { i: { id: copy.id, delete_file: true, delete_generated: true } });
+    await gql(`mutation($i: ${destroy[1]}!) { ${destroy[0]}(input: $i) }`, { i: { id: copy.id, delete_file: choice.deleteFile, delete_generated: choice.deleteGenerated } });
   }
 
   let cutTag = null;
@@ -290,6 +290,35 @@
   }
 
   // one item of a group: its role, picture, facts; the keep is chosen here
+  // Stash's own Delete dialog, for removing copies: its markup, its wording and its two choices
+  function RemoveDialog({ show, count, files, merged, busy, onHide, onRemove }) {
+    const [choice, setChoice] = React.useState(DELETE_FILE);
+    const flip = (name) => setChoice((c) => ({ ...c, [name]: !c[name] }));
+    const one = count === 1;
+    return h(Modal, { className: "ModalComponent", keyboard: false, show, onHide },
+      h(Modal.Header, null, icon(SOLID.faTrashAlt || SOLID.faTrash), h("span", null, one ? "Remove Copy" : `Remove ${count} Copies`)),
+      h(Modal.Body, null,
+        h("p", null, one
+          ? "Are you sure you want to remove this copy? Unless the file is also deleted, it will be re-added when scan is performed (a scene copy's file stays as an extra file of the kept scene)."
+          : "Are you sure you want to remove these copies? Unless the files are also deleted, they will be re-added when scan is performed (a scene copy's file stays as an extra file of the kept scene)."),
+        merged && h("p", null, merged),
+        choice.deleteFile && files?.length > 0 && h(React.Fragment, null,
+          h("p", null, `The following ${files.length === 1 ? "file" : "files"} will be deleted permanently:`),
+          h("ul", { className: "dupes-files" }, files.slice(0, 20).map((f) => h("li", { key: f }, f)),
+            files.length > 20 && h("li", { className: "text-muted" }, `…and ${files.length - 20} more`))),
+        h(Form, null,
+          h(Form.Check, { id: "dupr-delete-file", checked: choice.deleteFile, label: "Delete file", onChange: () => flip("deleteFile") }),
+          h(Form.Check, { id: "dupr-delete-generated", checked: choice.deleteGenerated, label: "Delete generated supporting files", onChange: () => flip("deleteGenerated") }))),
+      h(Modal.Footer, { className: "ModalFooter" }, h("div"),
+        h("div", null,
+          h(Button, { variant: "secondary", disabled: busy, onClick: onHide }, "Cancel"),
+          h(Button, { variant: "danger", className: "ml-2", disabled: busy, onClick: () => onRemove(choice) }, "Remove"))));
+  }
+  const mergedLine = (settings, each) => (settings.moveTags || settings.moveCounts)
+    ? `Their ${[settings.moveTags && "tags, performers and studio", settings.moveCounts && "ratings and counts"].filter(Boolean).join(", ")} are merged into the one kept${each ? " in each group" : ""} first.`
+    : null;
+  const filesOf = (item) => (item?.files || item?.visual_files || []).map((f) => f.path).filter(Boolean);
+
   function Tile({ item, role, at, keep, onKeep, better, agrees, marked }) {
     const v = view(item);
     if (!v) return null;
@@ -347,8 +376,8 @@
       catch (e) { toast.error(e.message || String(e)); }
       finally { setBusy(false); }
     }
-    const remove = () => run(async () => {
-      for (const c of copies) await removeCopy(keepItem, c, settings);
+    const remove = (choice) => run(async () => {
+      for (const c of copies) await removeCopy(keepItem, c, settings, choice);
     }, `Removed ${copies.length === 1 ? "the copy" : `${copies.length} copies`} of “${title}”`);
     const mark = () => run(async () => {
       const results = [];
@@ -378,20 +407,9 @@
           group.cuts.length === 1 ? "Mark where the cut starts" : "Mark where the cuts start"),
         h(Button, { variant: "secondary", disabled: busy, onClick: apart }, "Not duplicates"),
         saved > 0 && h("span", { className: "small text-muted ml-auto" }, `Frees ${bytes(saved)}`)),
-      // as Stash's own Delete: say what goes, then do it
-      h(Modal, { show: asking, onHide: () => setAsking(false) },
-        h(Modal.Header, null, h(Modal.Title, null, copies.length === 1 ? "Remove the copy" : `Remove ${copies.length} copies`)),
-        h(Modal.Body, null,
-          h("p", null, `Removed from Stash, and from disk:`),
-          h("ul", { className: "dupes-files" }, copies.map((c) => {
-            const item = items[key(c)], v = view(item);
-            return h("li", { key: key(c) }, v?.path || v?.title || key(c),
-              keepsFile(keepItem, item, settings) && h("span", { className: "text-muted" }, " (its file stays, as an extra file of the kept scene)"));
-          })),
-          (settings.moveTags || settings.moveCounts) && h("p", { className: "text-muted mb-0" }, `Their ${[settings.moveTags && "tags, performers and studio", settings.moveCounts && "ratings and counts"].filter(Boolean).join(", ")} are merged into the one kept first.`)),
-        h(Modal.Footer, null,
-          h(Button, { variant: "secondary", onClick: () => setAsking(false) }, "Cancel"),
-          h(Button, { variant: "danger", disabled: busy, onClick: () => { setAsking(false); remove(); } }, "Remove"))));
+      h(RemoveDialog, { show: asking, count: copies.length, busy, merged: mergedLine(settings),
+        files: copies.flatMap((c) => filesOf(items[key(c)])), onHide: () => setAsking(false),
+        onRemove: (choice) => { setAsking(false); remove(choice); } }));
   }
 
 
@@ -496,7 +514,7 @@
     const [canTask, setCanTask] = React.useState(false);  // StashNet has the Find duplicates task (0.26 and later)
     const [state, setState] = React.useState({});  // nothing is looked for until Run is pressed
 
-    const [settings, setSettings] = React.useState({ moveTags: true, moveCounts: true, keepSceneFiles: false });
+    const [settings, setSettings] = React.useState({ moveTags: true, moveCounts: true });
     const [apart, setApart] = React.useState(new Set());
     React.useEffect(() => {
       (async () => {
@@ -581,7 +599,7 @@
       setApart(next);
     }
     const [removing, setRemoving] = React.useState(null);
-    async function removeAll() {
+    async function removeAll(choice) {
       setConfirm(false);
       const todo = groups.filter((g) => g.keep && g.copies.length);
       let removed = 0;
@@ -591,7 +609,7 @@
         let left = 0;
         for (const c of g.copies) {
           try {
-            await removeCopy(g.keep, c, settings); removed += 1;
+            await removeCopy(g.keep, c, settings, choice); removed += 1;
           } catch (e) { left += 1; skipped.push(`${view(state.items[key(c)])?.title || key(c)}: ${e.message}`); }
         }
         if (!left && !g.cuts.length && !g.markers.length) finished.add(groupKey(g));
@@ -638,12 +656,10 @@
       h(Fold, {
         name: "When a copy is removed", badge: h("span", { className: "dupr-state" }, icon(SOLID.faGear || SOLID.faCog)),
         summary: [
-          settings.moveTags || settings.moveCounts ? `${[settings.moveTags && "Tags and performers", settings.moveCounts && "ratings and counts"].filter(Boolean).join(", ")} are merged into the one kept` : "Nothing is merged",
-          settings.keepSceneFiles ? "scene copies keep their files" : "files are deleted"].filter(Boolean).join(" · ").replace(/^ratings/, "Ratings"),
+          settings.moveTags || settings.moveCounts ? `${[settings.moveTags && "Tags and performers", settings.moveCounts && "ratings and counts"].filter(Boolean).join(", ")} are merged into the one kept` : "Nothing is merged"].filter(Boolean).join(" · ").replace(/^ratings/, "Ratings"),
       },
         h(Row, { name: "Merge tags, performers and studio", sub: "The one kept gets the copy's tags and performers as well as its own, and its studio if it has none." }, h(Switch, { id: "dupes-tags", on: settings.moveTags, onChange: set("moveTags") })),
-        h(Row, { name: "Merge rating, O-count and play count", sub: "The one kept gets the higher rating of the two, and both O-counts and play counts added together." }, h(Switch, { id: "dupes-counts", on: settings.moveCounts, onChange: set("moveCounts") })),
-        h(Row, { name: "Keep scene copies' video files", sub: "A removed copy's file is deleted from disk. With this on, a scene copy's file stays instead, as an extra file of the kept scene. Clips and pictures always go with their files: Stash's next Scan would add back a file it finds." }, h(Switch, { id: "dupes-keep-files", on: settings.keepSceneFiles, onChange: set("keepSceneFiles") }))),
+        h(Row, { name: "Merge rating, O-count and play count", sub: "The one kept keeps its own rating, or gets the copy's if it has none, as Stash's merge does; O-counts and play counts are added together." }, h(Switch, { id: "dupes-counts", on: settings.moveCounts, onChange: set("moveCounts") }))),
 
       h("div", { className: "dupes-groups-head mt-4" },
         h("h5", { className: "mb-0" }, "Groups", h(Help, { about: "groups" })),
@@ -658,17 +674,11 @@
       removing && h("div", { className: "py-2 text-muted" }, `Removing… ${removing}`),
       groups.map((g) => h(Group, { key: groupKey(g), index: groupKey(g), group: g, items: state.items, settings, onDone: finish, onApart: markApart })),
 
-      h(Modal, { show: confirm, onHide: () => setConfirm(false) },
-        h(Modal.Header, { closeButton: true }, h(Modal.Title, null, "Remove all copies")),
-        h(Modal.Body, null,
-          h("p", null, `${copies} copies in ${groups.filter((g) => g.copies.length).length} groups are removed from Stash.`),
-          (settings.moveTags || settings.moveCounts) && h("p", null, `Their ${[settings.moveTags && "tags, performers and studio", settings.moveCounts && "ratings and counts"].filter(Boolean).join(", ")} are merged into the one kept in each group.`),
-          h("p", { className: "text-muted mb-0" }, settings.keepSceneFiles ? "Their files are deleted from disk, except scene copies' files: those stay, as extra files of the kept scene."
-            : "Their files are deleted from disk."),
-          h("p", { className: "text-muted mb-0 mt-2" }, "Each copy is checked against Stash first: one that's gone, isn't a video or differs in length is left alone.")),
-        h(Modal.Footer, null,
-          h(Button, { variant: "secondary", onClick: () => setConfirm(false) }, "Cancel"),
-          h(Button, { variant: "danger", disabled: Boolean(removing), onClick: removeAll }, "Remove all"))));
+      h(RemoveDialog, { show: confirm, count: copies, busy: Boolean(removing),
+        merged: [`${copies} copies in ${groups.filter((g) => g.copies.length).length} groups.`, mergedLine(settings, true),
+          "Each copy is checked against Stash first: one that's gone or no longer the same is left alone."].filter(Boolean).join(" "),
+        files: groups.flatMap((g) => g.copies.flatMap((c) => filesOf(state.items[key(c)]))),
+        onHide: () => setConfirm(false), onRemove: removeAll }));
   }
 
   api.register.route(PATH, DuplicatesPage);
