@@ -1,0 +1,23 @@
+name: Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # the tool-page kit's copy (between the stash-tool-kit markers) must be what StashNet's kit makes now
+      - uses: actions/checkout@v7
+        with:
+          repository: evolite/stashnet
+          path: .stashnet
+          sparse-checkout: kit
+      - name: Check
+        run: |
+          node --check deduplicatorrr/deduplicatorrr.js
+          python3 .stashnet/kit/sync.py --js deduplicatorrr/deduplicatorrr.js --css deduplicatorrr/deduplicatorrr.css --prefix dupr --var dupr --check

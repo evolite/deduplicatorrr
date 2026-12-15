@@ -1,29 +1,51 @@
-/* DeDuplicatorrr's own layout: it doesn't rely on another plugin's styles. Colours, lines and corners come from the
-   user's theme: the page reads them from Stash's own .btn-primary, .card and text classes into --dupr-* variables
-   (readTheme), since themes style those rather than Bootstrap's variables. */
+/* DeDuplicatorrr's page: the tool-page kit's parts (between its markers), then its own. Colours, lines and corners
+   come from the user's theme as --dupr-* variables (readTheme, in the kit). */
+/* stash-tool-kit: start (kit/tool-kit.css of the StashNet repo, copied by kit/sync.py: edit it there, not here) */
+:root {
+  --dupr-accent: currentColor; --dupr-muted: currentColor; --dupr-card: transparent; --dupr-line: rgba(128, 128, 128, 0.3);
+  --dupr-radius: 0.25rem; --dupr-success: #0f9960; --dupr-warning: #d9822b; --dupr-danger: #db3737;
+  --dupr-hover: rgba(128, 128, 128, 0.08); --dupr-active: rgba(128, 128, 128, 0.12);
+}
 .dupr-page { max-width: 1180px; padding-bottom: 2rem; }
 .dupr-title { display: flex; gap: 1rem; align-items: baseline; justify-content: space-between; }
 .dupr-version { font-size: 0.55em; font-weight: normal; }
 .dupr-links { display: flex; gap: 1rem; }
-.dupr-card { display: block; padding: 0.25rem 0.9rem; margin-bottom: 0.5rem; margin-left: 0; margin-right: 0; }
-.dupr-card > * + * { border-top: 1px solid var(--dupr-line, rgba(128,128,128,.3)); }
+.dupr-section { margin-top: 1.5rem; }
+.dupr-section > h5 { margin-bottom: 0; }
+.dupr-card { display: block; padding: 0.25rem 0.9rem; margin: 0 0 0.5rem; }  /* all margins: themes give .card side ones */
+.dupr-card > * + * { border-top: 1px solid var(--dupr-line); }
 .dupr-row { display: grid; grid-template-columns: 3rem minmax(0, 1fr) auto auto; gap: 0.6rem; align-items: center;
   padding: 0.5rem 0; overflow-wrap: anywhere; }
 .dupr-row-bare { grid-template-columns: minmax(0, 1fr) auto auto; }
+.dupr-below { grid-column: 2 / -1; }
+.dupr-row-bare .dupr-below { grid-column: 1 / -1; }
 .dupr-value { text-align: right; font-variant-numeric: tabular-nums; }
 .dupr-actions { display: flex; gap: 0.5rem; }
-.dupr-actions .btn { white-space: nowrap; }
+.dupr-actions .btn, .dupr-segments .btn { white-space: nowrap; }
+/* OK and Info as Stash's icons, in the badge's place; a check being made takes the same box */
+.dupr-state { display: inline-flex; flex: 0 0 auto; justify-content: center; align-items: center; width: 1.25em;
+  font-size: 1.15rem; line-height: 1; }
+/* Stash's LoadingIndicator, small and inline, where a row's or fold's badge goes */
+.dupr-page .LoadingIndicator.inline { width: auto; margin: 0; padding: 0; display: inline-flex; }
+/* a box that folds to one line: its badge, name and summary, then ▾ */
 .dupr-fold { margin: 0.75rem 0 0.5rem; }
-.dupr-feature { display: flex; gap: 0.6rem; align-items: center; width: 100%; text-align: left; padding: 0.6rem 0.9rem;
-  border-radius: var(--dupr-radius, .5rem); border: 1px solid var(--dupr-line, rgba(128,128,128,.3)); background: var(--dupr-card, transparent);
-  color: inherit; cursor: pointer; }
-.dupr-feature:hover, .dupr-feature.open { background: rgba(128, 128, 128, 0.12); }
-.dupr-feature.open { border-color: var(--dupr-accent, currentColor); }
+.dupr-feature { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.9rem; border-radius: var(--dupr-radius);
+  border: 1px solid var(--dupr-line); background: var(--dupr-card); color: inherit; }
+.dupr-feature-choose { border-color: var(--dupr-accent); }
+.dupr-feature-closed { flex-direction: row; align-items: center; gap: 0.6rem; width: 100%; text-align: left;
+  padding: 0.6rem 0.9rem; cursor: pointer; }
+.dupr-feature-closed:hover { background: var(--dupr-active); }
+.dupr-feature-closed.dupr-open { border-color: var(--dupr-accent); background: var(--dupr-active); }
 .dupr-feature-name { font-weight: 600; flex: 0 0 auto; }
 .dupr-feature-choice { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* choices: buttons side by side, or Stash's switches side by side for several on/off ones */
+.dupr-segments { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.3rem; }
+.dupr-switches { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.25rem 1rem; }
+.dupr-switches .custom-switch { white-space: nowrap; }
+/* Stash's task queue */
 .dupr-progress { height: 4px; margin: 0.3rem 0; }
 .dupr-tasks-link { padding: 0.4rem 0; }
-.dupr-state { display: inline-flex; font-size: 1.15rem; line-height: 1; }
+/* stash-tool-kit: end */
 .dupes-groups-head { display: flex; align-items: baseline; gap: 0.75rem; margin-bottom: 0.25rem; }
 .dupes-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 0.75rem; padding: 0.75rem 0; }
 .dupr-card > .dupes-tiles + * { border-top: 0; }

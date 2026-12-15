@@ -5,34 +5,431 @@
 (function () {
   const api = window.PluginApi;
   if (!api) return;
-  const React = api.React;
-  const h = React.createElement;
-  const { Link } = api.libraries.ReactRouterDOM;
-  const BS = api.libraries.Bootstrap;
-  const { Button, Card, Form, Modal } = BS;
-  const NO_TOAST = { success: () => {}, error: (e) => console.error(e) };
-  const useToast = () => (api.hooks?.useToast ? api.hooks.useToast() : NO_TOAST);
-
+  const PLUGIN = "deduplicatorrr";
   const PATH = "/plugins/deduplicatorrr";
   const STASHNET = "/plugins/stashnet";
-  const DOCS = "https://evolite.github.io/stashnet/features/duplicate-clips/";
-  const PLUGIN = "deduplicatorrr";
+  const DOCS = "https://evolite.github.io/stashnet/";
+  const PAGE_DOCS = "features/duplicate-clips/";
   const SAME_LENGTH = 0.1;  // a copy is within 10 % of the keep's length: checked here too, not taken from StashNet
   const CUT_TAG = "Duplicate cut";  // a marker needs a primary tag: where a cut starts gets this one
 
-  const Icon = api.components?.Icon || api.libraries?.ReactFontAwesome?.FontAwesomeIcon;
-  const SOLID = api.libraries?.FontAwesomeSolid || {}, REGULAR = api.libraries?.FontAwesomeRegular || {};
-  const Loading = api.components?.LoadingIndicator;
-  const icon = (i, props) => (Icon && i ? h(Icon, { icon: i, fixedWidth: true, ...props }) : null);
+  // stash-tool-kit: start (kit/tool-kit.js of the StashNet repo, copied by kit/sync.py: edit it there, not here)
+  const React = api.React;
+  const h = React.createElement;
+  const { Link } = api.libraries.ReactRouterDOM;
+  // Stash's own react-bootstrap (v1) for buttons, badges, cards, inputs and switches, so they look and behave like
+  // Stash's; only the fold boxes are the page's own
+  const BS = api.libraries.Bootstrap;
+  const { Button, ButtonGroup, Card: BsCard, Form, ProgressBar } = BS;
+  // Stash's toasts for what a click did ("Added …", or what went wrong)
+  const NO_TOAST = { success: () => {}, error: (e) => console.error(e) };
+  const useToast = () => (api.hooks?.useToast ? api.hooks.useToast() : NO_TOAST);
+  const failed = (toast, message) => toast.error(message instanceof Error ? message : new Error(message));
+
+  // Stash's own GraphQL client (PluginApi.utils.StashService), so calls go the way Stash's do; without it (an older
+  // Stash), fetch. Nothing is cached: plugins' answers change between calls.
+  const STASH = api.utils?.StashService;
+  const client = STASH?.getClient && api.libraries.Apollo?.gql ? STASH.getClient() : null;
+  const parsed = new Map();
+  const document_ = (text) => parsed.get(text) || parsed.set(text, api.libraries.Apollo.gql(text)).get(text);
 
   async function gql(query, variables) {
+    if (client) {
+      const mutation = /^\s*mutation\b/.test(query);
+      const result = mutation
+        ? await client.mutate({ mutation: document_(query), variables, fetchPolicy: "no-cache" })
+        : await client.query({ query: document_(query), variables, fetchPolicy: "no-cache" });
+      return result.data;
+    }
     const response = await fetch(new URL("graphql", document.baseURI), {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query, variables }),
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query, variables }),
     });
     const body = await response.json();
     if (body.errors) throw new Error(body.errors[0].message);
     return body.data;
   }
+
+  // Stash's job queue as it changes: every listener gets the whole list on each change. jobsSubscribe sends each
+  // job's changes as they happen, as on Settings → Tasks; without it, jobQueue is asked every few seconds.
+  const JOB_FIELDS = "id status description progress subTasks";
+  const jobFeed = (() => {
+    const listeners = new Set();
+    let jobs = null, stop = null;
+    const gone = new Set();  // jobs that ended while jobQueue was being asked: its answer may still list them
+    const emit = (next) => { jobs = next; listeners.forEach((listener) => listener(jobs)); };
+    const load = () => {
+      gone.clear();
+      return gql(`{ jobQueue { ${JOB_FIELDS} } }`).then(({ jobQueue }) => emit((jobQueue || []).filter((j) => !gone.has(j.id))));
+    };
+    function subscribe() {
+      const watch = client.subscribe({ query: document_(`subscription { jobsSubscribe { type job { ${JOB_FIELDS} } } }`) })
+        .subscribe({
+          next: ({ data }) => {
+            const { type, job } = data.jobsSubscribe;
+            const others = (jobs || []).filter((j) => j.id !== job.id);
+            if (type === "REMOVE") { gone.add(job.id); emit(others); }
+            else if (type === "ADD" || (jobs || []).some((j) => j.id === job.id)) emit(type === "ADD" ? [...others, job]
+              : (jobs || []).map((j) => (j.id === job.id ? job : j)));
+          },
+          error: () => { stop = null; if (listeners.size) start(); },  // the socket dropped: pick it up again
+        });
+      void load().catch(() => {});  // after subscribing, so no change falls between the two
+      return () => watch.unsubscribe();
+    }
+    function poll() {
+      let timer, alive = true;
+      const next = () => load().catch(() => {}).finally(() => {
+        if (alive) timer = setTimeout(next, jobs?.length ? 2000 : 5000);
+      });
+      void next();
+      return () => { alive = false; clearTimeout(timer); };
+    }
+    const start = () => { stop = client?.subscribe ? subscribe() : poll(); };
+    return {
+      listen(listener) {
+        listeners.add(listener);
+        if (!stop) start();
+        else if (jobs) listener(jobs);
+        return () => {
+          listeners.delete(listener);
+          if (!listeners.size && stop) { stop(); stop = null; jobs = null; }
+        };
+      },
+      // a job was started here: without the subscription, look at once instead of at the next poll
+      started: () => { if (!client?.subscribe) void load().catch(() => {}); },
+    };
+  })();
+
+  const runTask = (name) =>
+    gql("mutation($p: ID!, $t: String!) { runPluginTask(plugin_id: $p, task_name: $t) }", { p: PLUGIN, t: name })
+      .then((data) => data.runPluginTask);
+
+  // until job `id` has left Stash's queue (done, stopped or failed), or `alive.current` turns false. A job that's
+  // queued is listed (as READY), so one not listed within 5 s has already ended.
+  function waitForJob(id, alive) {
+    jobFeed.started();
+    return new Promise((resolve) => {
+      let seen = false, done = false, ticks = 0, stop = null;
+      const end = () => {
+        if (done) return;
+        done = true;
+        clearInterval(timer);
+        stop?.();
+        resolve();
+      };
+      const timer = setInterval(() => {
+        if (!alive.current || (!seen && ++ticks >= 5)) end();
+      }, 1000);
+      stop = jobFeed.listen((jobs) => {
+        const queued = jobs.some((job) => job.id === String(id));
+        seen ||= queued;
+        if (seen && !queued) end();
+      });
+      if (done) stop();
+    });
+  }
+
+  const number = (value) => Number(value || 0).toLocaleString("en-US");
+  const missing = (check) => check.total - check.ok;
+  const BADGES = { ok: ["success", "OK"], warn: ["warning", "Fix"], run: ["warning", "Run"], info: ["info", "Info"] };
+
+  // a row's state as Stash's own icons: OK its green check (SuccessIcon), Fix the exclamation of a failed job, Run a
+  // play button, Info the info circle; badges with their own word (On, Off, Choose) stay words
+  function Badge({ state, children }) {
+    const [variant, label] = BADGES[state];
+    const icon = !children && STATE_ICONS[state]?.();
+    if (icon && Icon) return h("span", { className: "dupr-state", title: label, role: "img", "aria-label": label }, icon);
+    return h(BS.Badge, { variant }, children || label);
+  }
+  const stateIcon = (icon, colour) => icon && h(Icon, { icon, fixedWidth: true, ...colour });
+  const STATE_ICONS = {
+    ok: () => stateIcon(REGULAR.faCircleCheck || REGULAR.faCheckCircle, { color: "#0f9960" }),
+    warn: () => stateIcon(SOLID.faCircleExclamation || SOLID.faExclamationCircle, { className: "text-warning" }),
+    run: () => stateIcon(SOLID.faCirclePlay || SOLID.faPlayCircle, { className: "text-warning" }),
+    info: () => stateIcon(SOLID.faCircleInfo || SOLID.faInfoCircle, { className: "text-info" }),
+  };
+
+  // the page's name, a link to the plugin's other page, and its docs
+  // the version comes from the plugin's own answer (health), so a screenshot shows what actually runs
+  const Title = ({ text, docs, to, toLabel, version }) => h("div", { className: "dupr-title" },
+    h("h3", null, text, version && h("small", { className: "text-muted dupr-version" }, ` ${version}`)),
+    h("div", { className: "dupr-links" },
+      h(Link, { to }, toLabel),
+      h("a", { href: docs, target: "_blank", rel: "noopener noreferrer" }, "Docs")));
+
+  // One line of a card: badge, name with its description under it, value, buttons. The ? to its docs ends the
+  // description, as on Stash's settings (after the name when there's none). `below`: a full-width line under it.
+  // a row's check is being made: Stash's own LoadingIndicator, where the badge goes
+  const Loading = api.components?.LoadingIndicator;
+  // in the box a state icon takes, so a name doesn't move when its check is done
+  function Busy() {
+    if (!Loading && !BS.Spinner) return h(Badge, { state: "info" }, "…");
+    return h("span", { className: "dupr-state" }, Loading ? h(Loading, { inline: true, small: true, message: "" })
+      : h(BS.Spinner, { animation: "border", size: "sm", role: "status" }));
+  }
+
+  // `bare`: a row with no state, and no room left for one
+  function Row({ state, name, sub, value, docs, below, busy, bare, children }) {
+    const help = docs && h(Help, { docs, about: typeof name === "string" ? name : "this row" });
+    return h("div", { className: bare ? "dupr-row dupr-row-bare" : "dupr-row" },
+      !bare && h("div", null, busy ? h(Busy) : state && h(Badge, { state })),
+      h("div", null, name, !sub && help, sub && h("div", { className: "small text-muted" }, sub, help)),
+      h("div", { className: "dupr-value" }, value),
+      h("div", { className: "dupr-actions" }, children),
+      below && h("div", { className: "dupr-below" }, below));
+  }
+
+
+  // The user's theme as Stash draws it: read once from hidden elements with Stash's own classes, and kept as variables
+  // on the page, so every colour, line and corner here follows the theme (a theme styles .btn-primary and .card,
+  // often not Bootstrap's --primary variable).
+  function readTheme(el, prefix) {
+    if (!el || el.dataset.theme) return;
+    el.dataset.theme = "read";
+    const probe = (tag, className) => {
+      const e = document.createElement(tag);
+      e.className = className;
+      e.style.cssText = "position:absolute;visibility:hidden;pointer-events:none";
+      el.appendChild(e);
+      const s = getComputedStyle(e);
+      const out = { bg: s.backgroundColor, color: s.color, border: s.borderTopColor, radius: s.borderTopLeftRadius };
+      e.remove();
+      return out;
+    };
+    const button = probe("button", "btn btn-primary"), card = probe("div", "card");
+    const vars = {
+      accent: button.bg, "accent-text": button.color, card: card.bg, line: card.border, radius: card.radius,
+      muted: probe("span", "text-muted").color, success: probe("span", "text-success").color,
+      warning: probe("span", "text-warning").color, danger: probe("span", "text-danger").color,
+    };
+    for (const [name, value] of Object.entries(vars)) if (value) el.style.setProperty(`--${prefix}-${name}`, value);
+  }
+
+  // Buttons side by side for a setting's choices: one is on (radio), or with `multi` any of them (toggles).
+  function Segments({ label, options, isOn, onPick, multi }) {
+    // several that can each be on or off: Stash's own switches, as on its Settings pages
+    if (multi) return h("div", { className: "dupr-switches", role: "group", "aria-label": label },
+      options.map((option) => h(Form.Check, {
+        key: String(option.value), type: "switch", id: `dupr-${label}-${option.value}`.replace(/\W+/g, "-"),
+        label: option.name, title: option.title, checked: isOn(option.value), disabled: option.disabled,
+        onChange: () => onPick(option.value),
+      })));
+    return h(ButtonGroup, { size: "sm", className: "dupr-segments", role: multi ? "group" : "radiogroup", "aria-label": label },
+      options.map((option) => h(Button, {
+        key: String(option.value), title: option.title,
+        ...(multi ? { "aria-pressed": isOn(option.value) } : { role: "radio", "aria-checked": isOn(option.value) }),
+        disabled: option.disabled, variant: isOn(option.value) ? "primary" : "secondary",
+        onClick: () => onPick(option.value),
+      }, option.name)));
+  }
+
+  // A "?" that opens the docs about what's next to it, with Stash's own question-mark icon.
+  const Icon = api.components?.Icon || api.libraries?.ReactFontAwesome?.FontAwesomeIcon;
+  const SOLID = api.libraries?.FontAwesomeSolid || {}, REGULAR = api.libraries?.FontAwesomeRegular || {};
+  const { faCircleQuestion, faQuestionCircle } = SOLID;
+  const QUESTION = faCircleQuestion || faQuestionCircle;
+  function Help({ docs, about }) {
+    if (!docs) return null;
+    return h("a", {
+      href: `${DOCS}${docs}`, target: "_blank", rel: "noopener noreferrer",
+      title: `Docs: ${about}`, "aria-label": `Docs: ${about}`,
+    }, Icon && QUESTION ? h(Icon, { icon: QUESTION }) : "?");
+  }
+  const Heading = ({ text, docs, className }) => h("h5", { className }, text, h(Help, { docs, about: text }));
+  // one part of the page: a heading, then its cards (each with an h6 title)
+  // the section a fold is in, so "Steps" of Performers and of Visual search remember their state apart
+  const SectionName = React.createContext("");
+  const Section = ({ title, docs, children }) => h("section", { className: "dupr-section" },
+    h(Heading, { text: title, docs }), h(SectionName.Provider, { value: title }, children));
+
+  // whether a fold was last left open, kept in the browser (localStorage) across reloads
+  function useRemembered(key) {
+    const [open, setOpen] = React.useState(() => {
+      try { return window.localStorage.getItem(key) === "open"; } catch (e) { return false; }
+    });
+    const remember = (next) => {
+      setOpen(next);
+      try { window.localStorage.setItem(key, next ? "open" : "closed"); } catch (e) { /* private mode: not kept */ }
+    };
+    return [open, remember];
+  }
+
+  function Card({ title, docs, children }) {
+    const rows = React.Children.toArray(children);
+    if (!rows.length) return null;
+    return h(React.Fragment, null,
+      title && h("h6", { className: "text-muted mt-3" }, title, h(Help, { docs, about: title })),
+      h(BsCard, { className: "dupr-card" }, rows));
+  }
+
+  // the state that needs the most: Fix, then Run, then Info, then OK
+  const worstState = (states) => ["warn", "run", "info", "ok"].find((state) => states.includes(state)) || "ok";
+  const needsYou = (state) => state === "warn" || state === "run";
+
+
+  // a box that folds open: badge, name, what's chosen or in it, and ▾
+  function FoldHead({ badge, name, summary, open, onToggle, attention, disabled }) {
+    return h("button", {
+      type: "button", className: `dupr-feature dupr-feature-closed${open ? " dupr-open" : ""}${attention ? " dupr-feature-choose" : ""}`,
+      "aria-expanded": open, onClick: onToggle, disabled,
+    }, badge, h("span", { className: "dupr-feature-name" }, name),
+      h("span", { className: "text-muted dupr-feature-choice" }, summary),
+      h(Icon, { icon: open ? SOLID.faChevronUp : SOLID.faChevronDown, className: "text-muted", fixedWidth: true }));
+  }
+
+  // A card folded to one line, like a feature's box: the worst state in it, its name and a summary. It opens and
+  // closes on a click and stays as you last left it; it's also open while you work in it (`attention`: adding or
+  // removing an index). One whose rows say Fix or Run is only marked, never opened by itself: checks answer
+  // seconds after the page draws, and opening then would move the page.
+  // `badge`: another badge than the state's (a gear for settings); `remember: false` for folds that come and go (one
+  // per result), which start closed and aren't kept in the browser.
+  function Fold({ name, state, summary, attention, busy, badge, remember = true, children }) {
+    const section = React.useContext(SectionName);
+    const [kept, keep] = useRemembered(`dupr-fold:${section}/${name}`);
+    const [now, setNow] = React.useState(false);
+    const [open, setOpen] = remember ? [kept, keep] : [now, setNow];
+    const shown = open || attention;
+    return h("div", { className: "dupr-fold" },
+      // closed, Info rows (fine, only telling) count as OK: the badge says Fix or Run, or OK
+      h(FoldHead, { badge: badge || (busy ? h(Busy) : h(Badge, { state: needsYou(state) ? state : "ok" })), name, summary,
+        open: shown, attention: needsYou(state), onToggle: () => setOpen(!shown) }),
+      shown && h(BsCard, { className: "dupr-card" }, children));
+  }
+
+  // what a row says in a fold's summary: its name and value, when both are text
+  function rowSummary(row) {
+    const { name, value, check } = row.props || {};
+    let shown = value ?? (check ? number(missing(check)) : null);
+    if (row.props?.busy && value == null) shown = "…";
+    return typeof name === "string" && (typeof shown === "string" || typeof shown === "number") ? `${name} ${shown}` : null;
+  }
+
+  // Card's rows in a Fold; the summary, unless given, is each row's name and value. While its checks are still
+  // being made (`checking`) and it has no rows yet, its line is there already, so the page doesn't move when they come.
+  function FoldCard({ title, summary, checking, children }) {
+    const rows = React.Children.toArray(children);
+    if (!rows.length) {
+      return checking ? h("div", { className: "dupr-fold", role: "status" }, h(FoldHead, {
+        badge: h(Busy), name: title, summary: "Checking…", open: false, disabled: true,
+      })) : null;
+    }
+    return h(Fold, {
+      name: title, busy: rows.some((row) => row.props?.busy),
+      state: worstState(rows.map((row) => row.props?.state).filter(Boolean)),
+      summary: summary || rows.map(rowSummary).filter(Boolean).join(" · "),
+    }, rows);
+  }
+
+  // A button for work Stash queues: it stays "Queued" until the job is done and the page has been checked again.
+  function TaskButton({ label, run, done, job, title, disabled }) {
+    const [state, setState] = React.useState(null);
+    const alive = React.useRef(true);
+    React.useEffect(() => () => { alive.current = false; }, []);
+    React.useEffect(() => { if (job) void follow(() => job, "Running"); }, [job]);
+    async function follow(start, label = "Queued") {
+      setState(label);
+      try {
+        await waitForJob(await start(), alive);
+        if (alive.current) await done();
+        if (alive.current) setState(null);
+      } catch (error) {
+        if (alive.current) setState(error.message);
+      }
+    }
+    return h(Button, {
+      size: "sm", variant: "secondary",  // an action, as Stash's task buttons
+      disabled: disabled || state === "Queued" || state === "Running",
+      title,
+      onClick: () => follow(run),
+    }, state || label);
+  }
+
+  // Stash's own task queue, as Settings → Tasks shows it: only while something is queued or running. `onFinished`
+  // hears the descriptions of the tasks that ended (a page checks again, as they may have changed what it counts).
+  function StashTasks({ onFinished, actions, docs }) {
+    const [jobs, setJobs] = React.useState([]);
+    const seen = React.useRef(new Map());
+    const heard = React.useRef(onFinished);
+    heard.current = onFinished;
+    React.useEffect(() => jobFeed.listen((now) => {
+      const ids = new Set(now.map((job) => job.id));
+      const ended = [...seen.current].filter(([id]) => !ids.has(id)).map(([, description]) => description);
+      if (ended.length) heard.current(ended);
+      seen.current = new Map(now.map((job) => [job.id, String(job.description)]));
+      setJobs(now);
+    }), []);
+    if (!jobs.length && !actions) return null;
+    return h(Section, { title: "Tasks", docs: "features/dupr-page/#tasks" }, h(Card, null,
+      actions,
+      jobs.map((job) => {
+        const percent = job.progress == null ? null : Math.round(job.progress * 100);
+        const name = String(job.description).replace("Running plugin task: ", "");
+        return h(Row, {
+          key: job.id, state: job.status === "RUNNING" ? "run" : "info", name,
+          sub: h(React.Fragment, null,
+            percent != null && h(ProgressBar, { now: percent, className: "dupr-progress", "aria-hidden": true }),
+            (job.subTasks || []).slice(-1).join("") || (job.status === "READY" ? "Waiting" : null)),
+          value: jobValue(job, percent),
+        }, h(Button, {  // Stash's own Stop in its task list: an icon, off while stopping
+          className: "minimal stop", size: "sm", title: "Stop", "aria-label": "Stop", disabled: job.status === "STOPPING",
+          onClick: () => gql("mutation($id: ID!) { stopJob(job_id: $id) }", { id: job.id }).catch(() => {}),
+        }, h(Icon, { icon: SOLID.faTimes })));
+      }),
+      h("div", { className: "small text-muted dupr-tasks-link" },
+        h(Link, { to: "/settings?tab=tasks" }, "All tasks and their log in Settings → Tasks"))));
+  }
+
+  // the plugin's installed version, as Stash lists it, for the title (null until known)
+  function usePluginVersion() {
+    const [version, setVersion] = React.useState(null);
+    React.useEffect(() => {
+      let alive = true;
+      gql("{ plugins { id version } }").then(({ plugins }) => {
+        if (alive) setVersion((plugins || []).find((p) => p.id === PLUGIN)?.version || null);
+      }).catch(() => {});
+      return () => { alive = false; };
+    }, []);
+    return version;
+  }
+
+  // a Stash task's state, for its row
+  function jobValue(job, percent) {
+    if (job.status === "STOPPING") return "Stopping…";
+    if (percent != null) return `${percent}%`;
+    return job.status === "READY" ? "Queued" : "Running";
+  }
+
+  // A switch that saves one setting when it's clicked; greyed out while it saves.
+  function Switch({ id, label, on, onChange }) {
+    const [busy, setBusy] = React.useState(false);
+    return h(Form.Check, {
+      type: "switch", id, label: "", "aria-label": label, checked: on, disabled: busy,
+      onChange: async () => { setBusy(true); try { await onChange(!on); } finally { setBusy(false); } },
+    });
+  }
+
+
+  // entries under Settings > Tools, drawn like Stash's own there ([path, label] each); a plugin can't add to the
+  // settings sidebar. The first section there holds the playground link; Stash draws Scene Tools with the same one.
+  const isTools = (node) => React.Children.toArray(node).some((child) => child.props &&
+    (child.props.heading?.props?.href === "/playground" || isTools(child.props.children)));
+  function addToolsEntries(entries) {
+    api.patch.before("SettingsToolsSection", function (props) {
+      if (!isTools(props.children)) return [props];
+      const entry = (to, label) => h("div", { key: to, className: "setting" },
+        h("div", null, h("h3", null, h(Link, { to }, h("button", { type: "button", className: "btn btn-primary" },
+          label)))),
+        h("div"));
+      return [{ ...props, children: h(React.Fragment, null, props.children, ...entries.map(([to, label]) => entry(to, label))) }];
+    });
+  }
+  // stash-tool-kit: end
+
+  const { Modal } = BS;
+  const icon = (i, props) => (Icon && i ? h(Icon, { icon: i, fixedWidth: true, ...props }) : null);
+
   const stashnet = async (args) => {
     const data = await gql("mutation($a: Map) { runPluginOperation(plugin_id: \"stashnet\", args: $a) }", { a: args });
     return data.runPluginOperation;
@@ -272,33 +669,6 @@
     };
   }
 
-  function Help({ about }) {
-    return h("a", { href: DOCS, target: "_blank", rel: "noopener noreferrer", title: `Docs: ${about}`, "aria-label": `Docs: ${about}` },
-      icon(SOLID.faCircleQuestion || SOLID.faQuestionCircle) || "?");
-  }
-
-  // the fold StashNet's page uses: badge, name, summary, ▾
-  function FoldHead({ badge, name, summary, open, onToggle, attention }) {
-    return h("button", {
-      type: "button", className: `dupr-feature dupr-feature-closed${open ? " open" : ""}${attention ? " dupr-feature-choose" : ""}`,
-      "aria-expanded": open, onClick: onToggle,
-    }, badge, h("span", { className: "dupr-feature-name" }, name),
-      h("span", { className: "text-muted dupr-feature-choice" }, summary),
-      icon(open ? SOLID.faChevronUp : SOLID.faChevronDown, { className: "text-muted", fixedWidth: true }));
-  }
-  function Fold({ badge, name, summary, startOpen, children }) {
-    const [open, setOpen] = React.useState(Boolean(startOpen));
-    return h("div", { className: "dupr-fold" },
-      h(FoldHead, { badge, name, summary, open, onToggle: () => setOpen(!open) }),
-      open && h(Card, { className: "dupr-card" }, children));
-  }
-  function Row({ name, sub, value, children }) {
-    return h("div", { className: "dupr-row dupr-row-bare" },
-      h("div", null, name, sub && h("div", { className: "small text-muted" }, sub)),
-      h("div", { className: "dupr-value" }, value),
-      h("div", { className: "dupr-actions" }, children));
-  }
-  const Switch = ({ id, on, onChange }) => h(Form.Check, { type: "switch", id, checked: on, onChange: () => onChange(!on), label: "" });
 
   // a picture that plays its preview while the pointer is on it
   function Thumb({ v, badge }) {
@@ -429,7 +799,7 @@
     const saved = copies.reduce((sum, c) => sum + (view(items[key(c)])?.size || 0), 0);
 
     return h(Fold, {
-      name: title, summary: parts.join(" · "),
+      name: title, summary: parts.join(" · "), remember: false,
       // what the group holds, as the legend names it: a copy, else a cut, else only markers
       badge: h(RoleBadge, { role: copies.length ? "copy" : group.cuts.length ? "cut" : "marker" }),
     },
@@ -453,32 +823,6 @@
   }
 
 
-  // Stash's task queue, as Settings → Tasks shows it, while something is queued or running: asked every few seconds
-  // (a small query), more often while a task runs. `onFinished` hears of each task that ended.
-  function useJobs(onFinished) {
-    const [jobs, setJobs] = React.useState([]);
-    const seen = React.useRef(new Map());
-    const heard = React.useRef(onFinished);
-    heard.current = onFinished;
-    React.useEffect(() => {
-      let alive = true, timer;
-      const next = async () => {
-        try {
-          const { jobQueue } = await gql("{ jobQueue { id status description progress subTasks } }");
-          if (!alive) return;
-          const now = jobQueue || [];
-          const ids = new Set(now.map((j) => j.id));
-          seen.current.forEach((description, id) => { if (!ids.has(id)) heard.current(description); });
-          seen.current = new Map(now.map((j) => [j.id, j.description]));
-          setJobs(now);
-        } catch { /* Stash is busy: try again */ }
-        if (alive) timer = setTimeout(next, seen.current.size ? 2000 : 5000);
-      };
-      void next();
-      return () => { alive = false; clearTimeout(timer); };
-    }, []);
-    return jobs;
-  }
 
   // resolves when Stash's job `id` has left the queue: "stopped" when it was stopped on the way
   async function jobEnds(id) {
@@ -497,55 +841,11 @@
     const [now, setNow] = React.useState(Date.now());
     React.useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
     const seconds = Math.round((now - since) / 1000);
-    return h(Card, { className: "dupr-card mt-2" },
-      h(Row, { name: "Finding duplicates…", value: clock(seconds) }));
+    return h(BsCard, { className: "dupr-card mt-2" },
+      h(Row, { bare: true, name: "Finding duplicates…", value: clock(seconds) }));
   }
 
-  function Tasks({ jobs }) {
-    if (!jobs.length) return null;
-    return h(React.Fragment, null,
-      h("h6", { className: "text-muted mt-3" }, "Tasks"),
-      h(Card, { className: "dupr-card" },
-        jobs.map((job) => {
-          const percent = job.progress == null ? null : Math.round(job.progress * 100);
-          return h(Row, {
-            key: job.id, name: String(job.description).replace("Running plugin task: ", ""),
-            sub: h(React.Fragment, null,
-              percent != null && h(BS.ProgressBar, { now: percent, className: "dupr-progress", "aria-hidden": true }),
-              (job.subTasks || []).slice(-1).join("") || (job.status === "READY" ? "Waiting" : null)),
-            value: job.status === "STOPPING" ? "Stopping…" : percent != null ? `${percent}%` : job.status === "READY" ? "Queued" : "Running",
-          }, h(Button, { className: "minimal stop", size: "sm", title: "Stop", "aria-label": "Stop", disabled: job.status === "STOPPING",
-            onClick: () => gql("mutation($id: ID!) { stopJob(job_id: $id) }", { id: job.id }).catch(() => {}) }, icon(SOLID.faTimes)));
-        }),
-        h("div", { className: "small text-muted dupr-tasks-link" },
-          h(Link, { to: "/settings?tab=tasks" }, "All tasks and their log in Settings → Tasks"))));
-  }
 
-  // the theme's accent: the colour it gives Stash's primary buttons, for the keep tile and its badge
-  // The user's theme as Stash draws it: read once from hidden elements with Stash's own classes, and kept as variables
-  // on the page, so every colour, line and corner here follows the theme (a theme styles .btn-primary and .card,
-  // often not Bootstrap's --primary variable).
-  function readTheme(el, prefix) {
-    if (!el || el.dataset.theme) return;
-    el.dataset.theme = "read";
-    const probe = (tag, className) => {
-      const e = document.createElement(tag);
-      e.className = className;
-      e.style.cssText = "position:absolute;visibility:hidden;pointer-events:none";
-      el.appendChild(e);
-      const s = getComputedStyle(e);
-      const out = { bg: s.backgroundColor, color: s.color, border: s.borderTopColor, radius: s.borderTopLeftRadius };
-      e.remove();
-      return out;
-    };
-    const button = probe("button", "btn btn-primary"), card = probe("div", "card");
-    const vars = {
-      accent: button.bg, "accent-text": button.color, card: card.bg, line: card.border, radius: card.radius,
-      muted: probe("span", "text-muted").color, success: probe("span", "text-success").color,
-      warning: probe("span", "text-warning").color, danger: probe("span", "text-danger").color,
-    };
-    for (const [name, value] of Object.entries(vars)) if (value) el.style.setProperty(`--${prefix}-${name}`, value);
-  }
 
   function DuplicatesPage() {
     const toast = useToast();
@@ -620,7 +920,10 @@
     }
     // StashNet's index changed while the page was open: what Run found may be out of date
     const [indexChanged, setIndexChanged] = React.useState(false);
-    const jobs = useJobs((description) => { if (/Update search index/i.test(description)) setIndexChanged(true); });
+    const tasksEnded = React.useCallback((ended) => {
+      if (ended.some((description) => /Update search index/i.test(description))) setIndexChanged(true);
+    }, []);
+    const version = usePluginVersion();
     const stale = state.groups && (state.scope !== scope?.join() || indexChanged);
 
     const shown = withoutApart(state.groups || [], apart);
@@ -661,11 +964,9 @@
     }
 
     return h("div", { className: "container-fluid dupr-page dupes-page", ref: (el) => readTheme(el, "dupr") },
-      h("div", { className: "dupr-title" },
-        h("h3", null, "DeDuplicatorrr"),
-        h("div", { className: "dupr-links" }, h(Link, { to: STASHNET }, "← StashNet"), h("a", { href: DOCS, target: "_blank", rel: "noopener noreferrer" }, "Docs"))),
+      h(Title, { text: "DeDuplicatorrr", docs: `${DOCS}${PAGE_DOCS}`, to: STASHNET, toLabel: "← StashNet", version }),
 
-      h(Card, { className: "dupr-card dupes-legend mt-3" },
+      h(BsCard, { className: "dupr-card dupes-legend mt-3" },
         [["keep", groups.length], ["copy", copies], ["cut", cuts], ["marker", markers]].map(([role, n]) =>
           h("div", { key: role, className: "dupr-row" },
             h("div", null, h(RoleBadge, { role })),
@@ -673,9 +974,9 @@
             h("div", { className: "dupr-value" }, state.groups ? n : "–"),
             h("div")))),
 
-      h("h6", { className: "text-muted mt-3" }, "Compare", h(Help, { about: "what is compared" })),
-      h(Card, { className: "dupr-card" },
-        h(Row, { name: "Look in", sub: "Clips and Pictures are both Images in Stash: a clip is a video there, a picture a photo. A picture is only ever a copy of another picture. Markers are never removed: they only show where a video comes from." },
+      h("h6", { className: "text-muted mt-3" }, "Compare", h(Help, { docs: PAGE_DOCS, about: "what is compared" })),
+      h(BsCard, { className: "dupr-card" },
+        h(Row, { bare: true, name: "Look in", sub: "Clips and Pictures are both Images in Stash: a clip is a video there, a picture a photo. A picture is only ever a copy of another picture. Markers are never removed: they only show where a video comes from." },
           h("div", { className: "dupes-kinds" }, [KINDS.slice(0, 2), KINDS.slice(2)].map((part, n) => h("div", { key: n, className: "dupes-kind-part" },
             h("span", { className: "small text-muted dupes-kind-label" }, n === 0 ? "Images" : "Scenes"),
             part.map(([type, label]) => h(Form.Check, {  // Stash's own switches, as on its Settings pages
@@ -685,30 +986,30 @@
               onChange: () => scope && setScope(scope.includes(type) ? scope.filter((t) => t !== type) : [...scope, type]),
               label: h(React.Fragment, null, icon({ clip: SOLID.faFilm, picture: SOLID.faImage, scene: SOLID.faVideo, marker: SOLID.faLocationDot || SOLID.faMapMarkerAlt }[type], { className: "mr-1" }), label),
             })))))),
-        h(Row, { name: state.groups ? (stale ? (indexChanged ? "StashNet's index has changed" : "Look in has changed") : "Looked for duplicates") : "Look for duplicates",
+        h(Row, { bare: true, name: state.groups ? (stale ? (indexChanged ? "StashNet's index has changed" : "Look in has changed") : "Looked for duplicates") : "Look for duplicates",
           sub: state.groups ? (stale ? "Run again to see what's there now." : "Run again after StashNet has indexed what's new.")
             : "Asks StashNet which videos and pictures are the same." },
           h(Button, { variant: "secondary", disabled: !scope || state.loading, onClick: run },
             state.loading ? "Running…" : state.groups ? "Run again" : "Run"))),
 
-      h(Tasks, { jobs }),
+      h(StashTasks, { onFinished: tasksEnded, docs: PAGE_DOCS }),
 
       h(Fold, {
         name: "When a copy is removed", badge: h("span", { className: "dupr-state" }, icon(SOLID.faGear || SOLID.faCog)),
         summary: [
           settings.moveTags || settings.moveCounts ? `${[settings.moveTags && "Tags and performers", settings.moveCounts && "ratings and counts"].filter(Boolean).join(", ")} are merged into the one kept` : "Nothing is merged"].filter(Boolean).join(" · ").replace(/^ratings/, "Ratings"),
       },
-        h(Row, { name: "Merge tags, performers and studio", sub: "The one kept gets the copy's tags and performers as well as its own, and its studio if it has none." }, h(Switch, { id: "dupes-tags", on: settings.moveTags, onChange: set("moveTags") })),
-        h(Row, { name: "Merge rating, O-count and play count", sub: "The one kept keeps its own rating, or gets the copy's if it has none, as Stash's merge does; O-counts and play counts are added together." }, h(Switch, { id: "dupes-counts", on: settings.moveCounts, onChange: set("moveCounts") }))),
+        h(Row, { bare: true, name: "Merge tags, performers and studio", sub: "The one kept gets the copy's tags and performers as well as its own, and its studio if it has none." }, h(Switch, { id: "dupes-tags", label: "Merge tags, performers and studio", on: settings.moveTags, onChange: set("moveTags") })),
+        h(Row, { bare: true, name: "Merge rating, O-count and play count", sub: "The one kept keeps its own rating, or gets the copy's if it has none, as Stash's merge does; O-counts and play counts are added together." }, h(Switch, { id: "dupes-counts", label: "Merge rating, O-count and play count", on: settings.moveCounts, onChange: set("moveCounts") }))),
 
       h("div", { className: "dupes-groups-head mt-4" },
-        h("h5", { className: "mb-0" }, "Groups", h(Help, { about: "groups" })),
+        h("h5", { className: "mb-0" }, "Groups", h(Help, { docs: PAGE_DOCS, about: "groups" })),
         state.groups && h("span", { className: "text-muted" }, `${groups.length} to review`,
           state.took != null && ` · found in ${state.took < 60 ? `${Math.max(1, Math.round(state.took))} s` : clock(state.took)}`),
         copies > 0 && h(Button, { variant: "danger", size: "sm", className: "ml-auto", onClick: () => setConfirm(true) }, `Remove all ${copies} copies…`)),
 
       state.loading && h(Waiting, { since: state.since }),
-      state.error && h(Card, { className: "dupr-card" }, h(Row, { name: "StashNet couldn't answer", sub: state.error })),
+      state.error && h(BsCard, { className: "dupr-card" }, h(Row, { bare: true, name: "StashNet couldn't answer", sub: state.error })),
       !state.groups && !state.loading && !state.error && h("p", { className: "text-muted mt-3" }, "Press Run to look for duplicates."),
       state.groups && !groups.length && h("p", { className: "text-muted mt-3" }, "Nothing left to review."),
       removing && h("div", { className: "py-2 text-muted" }, `Removing… ${removing}`),
@@ -723,14 +1024,5 @@
 
   api.register.route(PATH, DuplicatesPage);
 
-  // under Settings > Tools, next to StashNet's entries
-  const isTools = (node) => React.Children.toArray(node).some((child) => child.props &&
-    (child.props.heading?.props?.href === "/playground" || isTools(child.props.children)));
-  api.patch.before("SettingsToolsSection", function (props) {
-    if (!isTools(props.children)) return [props];
-    const entry = h("div", { key: PATH, className: "setting" },
-      h("div", null, h("h3", null, h(Link, { to: PATH }, h("button", { type: "button", className: "btn btn-primary" }, "DeDuplicatorrr")))),
-      h("div"));
-    return [{ ...props, children: h(React.Fragment, null, props.children, entry) }];
-  });
+  addToolsEntries([[PATH, "DeDuplicatorrr"]]);
 })();
