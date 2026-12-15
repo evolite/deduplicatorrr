@@ -20,7 +20,7 @@
   // Stash's own react-bootstrap (v1) for buttons, badges, cards, inputs and switches, so they look and behave like
   // Stash's; only the fold boxes are the page's own
   const BS = api.libraries.Bootstrap;
-  const { Button, ButtonGroup, Card: BsCard, Form, ProgressBar } = BS;
+  const { Button, ButtonGroup, Card: BsCard, Form, Modal, ProgressBar } = BS;
   // Stash's toasts for what a click did ("Added …", or what went wrong)
   const NO_TOAST = { success: () => {}, error: (e) => console.error(e) };
   const useToast = () => (api.hooks?.useToast ? api.hooks.useToast() : NO_TOAST);
@@ -152,12 +152,91 @@
   };
 
   // the page's name, a link to the plugin's other page, and its docs
-  // the version comes from the plugin's own answer (health), so a screenshot shows what actually runs
-  const Title = ({ text, docs, to, toLabel, version }) => h("div", { className: "dupr-title" },
-    h("h3", null, text, version && h("small", { className: "text-muted dupr-version" }, ` ${version}`)),
-    h("div", { className: "dupr-links" },
-      h(Link, { to }, toLabel),
-      h("a", { href: docs, target: "_blank", rel: "noopener noreferrer" }, "Docs")));
+  // the version comes from the plugin's own answer (health), so a screenshot shows what actually runs. With `repo`
+  // (its GitHub repo, "owner/name"): a newer release says so beside it, linking to Settings → Plugins, and once after
+  // an update What's new shows the release's Highlights. Both ask GitHub: the plugin's .yml needs
+  // `ui: csp: connect-src: [https://api.github.com]`.
+  function Title({ text, docs, to, toLabel, version, repo }) {
+    const update = useUpdate(repo);
+    return h("div", { className: "dupr-title" },
+      h("h3", null, text, version && h("small", { className: "text-muted dupr-version" }, ` ${version}`),
+        update && h("small", { className: "dupr-version" }, " · ",
+          h(Link, { to: "/settings?tab=plugins", title: "Update it under Settings → Plugins" }, `${update} is available`))),
+      h("div", { className: "dupr-links" },
+        h(Link, { to }, toLabel),
+        h("a", { href: docs, target: "_blank", rel: "noopener noreferrer" }, "Docs")),
+      repo && h(WhatsNew, { repo, name: text }));
+  }
+
+  // whether version a is newer than b ("0.4.1" > "0.3.0")
+  function newer(a, b) {
+    const pa = String(a).replace(/^v/, "").split(".").map(Number), pb = String(b).replace(/^v/, "").split(".").map(Number);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
+    return false;
+  }
+
+  // the version of the plugin's latest GitHub release (`repo`), when it's newer than the one running; null otherwise.
+  // Asked of GitHub itself, since Stash's own package list only learns of one after Check for updates; the answer is
+  // kept in the browser for 12 hours.
+  const LATEST = "dupr-latest-release", LATEST_HOURS = 12;
+  function useUpdate(repo) {
+    const running = usePluginVersion();
+    const [latest, setLatest] = React.useState(null);
+    React.useEffect(() => {
+      if (!repo) return undefined;
+      let alive = true, kept = null;
+      try { kept = JSON.parse(window.localStorage.getItem(LATEST) || "null"); } catch (e) { /* not kept */ }
+      if (kept?.repo === repo && Date.now() - kept.at < LATEST_HOURS * 3600e3) { setLatest(kept.version); return undefined; }
+      fetch(`https://api.github.com/repos/${repo}/releases/latest`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((release) => {
+          const version = release?.tag_name?.replace(/^v/, "") || null;
+          try { window.localStorage.setItem(LATEST, JSON.stringify({ repo, version, at: Date.now() })); } catch (e) { /* private mode */ }
+          if (alive) setLatest(version);
+        }).catch(() => {});
+      return () => { alive = false; };
+    }, [repo]);
+    return latest && running && newer(latest, running) ? latest : null;
+  }
+
+  // the bullets under "### Highlights" in a release's notes
+  const highlights = (body) => {
+    const section = /^#{2,3}\s*Highlights\s*$([\s\S]*?)(?=^#{1,3}\s|^\*\*Full Changelog|(?![\s\S]))/m.exec(body || "");
+    return section ? section[1].split("\n").map((line) => /^\s*[-*]\s+(.+)/.exec(line)?.[1]).filter(Boolean) : [];
+  };
+  const SEEN = "dupr-seen-version";  // the version whose What's new was shown (or that was installed first)
+
+  // What's new, once after an update: the Highlights of the release the plugin now runs, from its GitHub release, in
+  // Stash's own dialog. Nothing on a first install, or when the release has none.
+  function WhatsNew({ repo, name }) {
+    const installed = usePluginVersion();
+    const [notes, setNotes] = React.useState(null);
+    const remember = () => { try { window.localStorage.setItem(SEEN, installed); } catch (e) { /* private mode */ } };
+    React.useEffect(() => {
+      if (!installed) return undefined;
+      let seen = null, alive = true;
+      try { seen = window.localStorage.getItem(SEEN); } catch (e) { return undefined; }
+      if (!seen) { remember(); return undefined; }
+      if (!newer(installed, seen)) return undefined;
+      fetch(`https://api.github.com/repos/${repo}/releases/tags/v${installed}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((release) => {
+          const list = highlights(release?.body);
+          if (!alive) return;
+          if (list.length) setNotes({ list, url: release.html_url });
+          else remember();
+        }).catch(() => {});
+      return () => { alive = false; };
+    }, [installed]);
+    if (!notes) return null;
+    const done = () => { remember(); setNotes(null); };
+    return h(Modal, { show: true, onHide: done, className: "ModalComponent" },
+      h(Modal.Header, null, h("span", null, `What's new in ${name} ${installed}`)),
+      h(Modal.Body, null,
+        h("ul", { className: "mb-2" }, notes.list.map((line, i) => h("li", { key: i }, line))),
+        h("a", { href: notes.url, target: "_blank", rel: "noopener noreferrer" }, "All release notes")),
+      h(Modal.Footer, null, h(Button, { variant: "secondary", onClick: done }, "Got it")));
+  }
 
   // One line of a card: badge, name with its description under it, value, buttons. The ? to its docs ends the
   // description, as on Stash's settings (after the name when there's none). `below`: a full-width line under it.
@@ -427,7 +506,6 @@
   }
   // stash-tool-kit: end
 
-  const { Modal } = BS;
   const icon = (i, props) => (Icon && i ? h(Icon, { icon: i, fixedWidth: true, ...props }) : null);
 
   // stashnet-client: start (kit/stashnet-client.js of the StashNet repo, copied by kit/sync.py: edit it there, not here)
@@ -1037,7 +1115,7 @@
     }
 
     return h("div", { className: "container-fluid dupr-page dupes-page", ref: (el) => readTheme(el, "dupr") },
-      h(Title, { text: "DeDuplicatorrr", docs: `${DOCS}${PAGE_DOCS}`, to: STASHNET, toLabel: "← StashNet", version }),
+      h(Title, { text: "DeDuplicatorrr", docs: `${DOCS}${PAGE_DOCS}`, to: STASHNET, toLabel: "← StashNet", version , repo: "evolite/deduplicatorrr" }),
 
       h(BsCard, { className: "dupr-card dupes-legend mt-3" },
         [["keep", groups.length], ["copy", copies], ["cut", cuts], ["marker", markers]].map(([role, n]) =>
