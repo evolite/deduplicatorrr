@@ -40,8 +40,8 @@
 
   // what each item looks like, from Stash: one query per type
   const FIELDS = {
-    image: ["findImages", "images", "id title rating100 o_counter studio { id } tags { id } performers { id } paths { thumbnail preview } visual_files { __typename ... on VideoFile { id path duration width height bit_rate size } ... on ImageFile { id path width height size } }"],
-    scene: ["findScenes", "scenes", "id title rating100 o_counter play_count studio { id } tags { id } performers { id } scene_markers { seconds } paths { screenshot preview } files { id path duration width height bit_rate size }"],
+    image: ["findImages", "images", "id title rating100 o_counter studio { id } tags { id } performers { id } paths { thumbnail preview } visual_files { __typename ... on VideoFile { id path duration width height bit_rate size fingerprints { type value } } ... on ImageFile { id path width height size fingerprints { type value } } }"],
+    scene: ["findScenes", "scenes", "id title rating100 o_counter play_count studio { id } tags { id } performers { id } scene_markers { seconds } paths { screenshot preview } files { id path duration width height bit_rate size fingerprints { type value } }"],
     marker: ["findSceneMarkers", "scene_markers", "id title seconds end_seconds screenshot preview primary_tag { name } scene { id title files { duration width height } }"],
   };
   async function details(refs) {
@@ -92,6 +92,17 @@
     if (!a || !b || Math.abs(a - b) > SAME_LENGTH * Math.max(a, b)) return `the lengths differ (${clock(a)} and ${clock(b)})`;
     return null;
   }
+  // a second opinion from Stash's own perceptual hash (phash) of each file: shown, never used to decide
+  const STASH_AGREES = 8;  // most differing bits of 64, as "Medium" in Stash's Duplicate Checker
+  const phashOf = (item) => (fileOf(item)?.fingerprints || []).find((f) => f.type === "phash")?.value;
+  function stashAgrees(keep, copy) {
+    const a = phashOf(keep), b = phashOf(copy);
+    if (!a || !b || !/^[0-9a-f]+$/i.test(a + b)) return null;
+    let x = BigInt(`0x${a}`) ^ BigInt(`0x${b}`), bits = 0;
+    for (; x; x >>= 1n) bits += Number(x & 1n);
+    return bits <= STASH_AGREES;
+  }
+
   // an image copy only leaves Stash for good with its file: Stash's next Scan adds a file it finds again
   const needsFileDelete = (keep, copy) => !(keep?.type === "scene" && copy?.type === "scene");
 
@@ -257,7 +268,7 @@
   }
 
   // one item of a group: its role, picture, facts; the keep is chosen here
-  function Tile({ item, role, at, keep, onKeep, better }) {
+  function Tile({ item, role, at, keep, onKeep, better, agrees }) {
     const v = view(item);
     if (!v) return null;
     return h("div", { className: `dupes-tile${keep ? " keep" : ""}` },
@@ -270,6 +281,11 @@
           h("dt", { className: "text-muted" }, name),
           h("dd", { className: better?.[name] === false ? "text-muted" : "" }, value)))),
         v.path && h("div", { className: "small text-muted dupes-path", title: v.path }, folder(v.path)),
+        agrees != null && h("div", {
+          className: `small ${agrees ? "text-success" : "text-muted"}`,
+          title: agrees ? "Stash's own perceptual hash of the two files is nearly the same"
+            : "Stash's own perceptual hash of the two files differs. That's common for real copies too: Stash hashes frames spread over the whole video, so a copy a few seconds shorter, or a mirrored one, hashes differently",
+        }, agrees ? "Stash's phash agrees" : "Stash's phash differs"),
         role !== "marker" && h(Form.Check, {
           type: "radio", id: `keep-${key(item)}`, name: `keep-of-${onKeep.group}`, checked: keep,
           onChange: () => onKeep(item), label: keep ? "Keeping this one" : "Keep this one instead", className: "mt-2",
@@ -327,7 +343,8 @@
     },
       h("div", { className: "dupes-tiles" },
         keepItem && h(Tile, { item: keepItem, role: "keep", keep: true, onKeep: choose }),
-        copies.map((c) => h(Tile, { key: key(c), item: items[key(c)], role: "copy", onKeep: choose, better: compare(keepView, view(items[key(c)])) })),
+        copies.map((c) => h(Tile, { key: key(c), item: items[key(c)], role: "copy", onKeep: choose, better: compare(keepView, view(items[key(c)])),
+          agrees: stashAgrees(keepItem, items[key(c)]) })),
         group.cuts.map((c) => h(Tile, { key: key(c), item: items[key(c)], role: "cut", at: c.at, onKeep: choose })),
         group.markers.map((m) => h(Tile, { key: key(m), item: items[key(m)], role: "marker", onKeep: choose }))),
       h("div", { className: "dupes-group-actions" },
