@@ -687,6 +687,8 @@
     await gql("mutation($p: ID!, $i: Map!) { configurePlugin(plugin_id: $p, input: $i) }",
       { p: PLUGIN, i: { ...(data.configuration.plugins?.[PLUGIN] || {}), ...changes } });
   }
+  // how many duplicates a group holds: its copies, cuts and markers
+  const duplicates = (g) => g.copies.length + g.cuts.length + g.markers.length;
   const pair = (a, b) => [key(a), key(b)].sort().join("|");
   const groupKey = (g) => (g.keep ? key(g.keep) : key(g.markers[0]));
   function withoutApart(groups, apart) {
@@ -982,7 +984,8 @@
               cuts: g.cuts.filter((c) => !marked.includes(c)),
               markers: g.markers.filter((m) => String(items[key(m)]?.scene?.id) !== String(keep.id)) };
           })
-          .filter((g) => (g.keep && g.copies.length + g.cuts.length + g.markers.length) || (!g.keep && g.markers.length > 1));
+          .filter((g) => (g.keep && g.copies.length + g.cuts.length + g.markers.length) || (!g.keep && g.markers.length > 1))
+          .sort((a, b) => duplicates(b) - duplicates(a));  // most duplicates first; ties keep StashNet's order
         setState({ groups: found, items, scope: scope.join(), took: (Date.now() - started) / 1000 });
       } catch (e) {
         setState({ error: e.message });
