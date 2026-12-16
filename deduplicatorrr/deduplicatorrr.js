@@ -240,8 +240,6 @@
       h(Modal.Footer, null, h(Button, { variant: "secondary", onClick: done }, "Got it")));
   }
 
-  // One line of a card: badge, name with its description under it, value, buttons. The ? to its docs ends the
-  // description, as on Stash's settings (after the name when there's none). `below`: a full-width line under it.
   // a row's check is being made: Stash's own LoadingIndicator, where the badge goes
   const Loading = api.components?.LoadingIndicator;
   // in the box a state icon takes, so a name doesn't move when its check is done
@@ -251,7 +249,9 @@
       : h(BS.Spinner, { animation: "border", size: "sm", role: "status" }));
   }
 
-  // every row has the same columns: state (empty when it has none), name, value, actions
+  // One line of a card: badge, name with its description under it, value, buttons. The ? to its docs ends the
+  // description, as on Stash's settings (after the name when there's none). `below`: a full-width line under it.
+  // Every row has the same columns: state (empty when it has none), name, value, actions.
   function Row({ state, name, sub, value, docs, below, busy, children }) {
     const help = docs && h(Help, { docs, about: typeof name === "string" ? name : "this row" });
     return h("div", { className: "dupr-row" },
@@ -261,7 +261,6 @@
       h("div", { className: "dupr-actions" }, children),
       below && h("div", { className: "dupr-below" }, below));
   }
-
 
   // The user's theme as Stash draws it: read from hidden elements with Stash's own classes, and kept as variables
   // on the page, so every colour, line and corner here follows the theme (a theme styles .btn-primary and .card,
@@ -334,9 +333,9 @@
     }, Icon && QUESTION ? h(Icon, { icon: QUESTION }) : "?");
   }
   const Heading = ({ text, docs, className }) => h("h5", { className }, text, h(Help, { docs, about: text }));
-  // one part of the page: a heading, then its cards (each with an h6 title)
   // the section a fold is in, so "Steps" of Performers and of Visual search remember their state apart
   const SectionName = React.createContext("");
+  // one part of the page: a heading, then its cards (each with an h6 title)
   const Section = ({ title, docs, children }) => h("section", { className: "dupr-section" },
     h(Heading, { text: title, docs }), h(SectionName.Provider, { value: title }, children));
 
@@ -363,7 +362,6 @@
   // the state that needs the most: Fix, then Run, then Info, then OK
   const worstState = (states) => ["warn", "run", "info", "ok"].find((state) => states.includes(state)) || "ok";
   const needsYou = (state) => state === "warn" || state === "run";
-
 
   // a box that folds open: badge, name, what's chosen or in it, and ▾
   function FoldHead({ badge, name, summary, open, onToggle, attention, disabled }) {
@@ -442,9 +440,19 @@
     }, state || label);
   }
 
+  // Asks before something that can't be undone easily, in Stash's own dialog: Cancel, and the action (danger by default)
+  function Confirm({ title, text, action, variant = "danger", onCancel, onConfirm }) {
+    return h(Modal, { show: true, onHide: onCancel },
+      h(Modal.Header, { closeButton: true }, h(Modal.Title, null, title)),
+      h(Modal.Body, null, text),
+      h(Modal.Footer, null,
+        h(Button, { variant: "secondary", onClick: onCancel }, "Cancel"),
+        h(Button, { variant: variant, onClick: onConfirm }, action)));
+  }
+
   // Stash's own task queue, as Settings → Tasks shows it: only while something is queued or running. `onFinished`
   // hears the descriptions of the tasks that ended (a page checks again, as they may have changed what it counts).
-  function StashTasks({ onFinished, actions, docs }) {
+  function StashTasks({ onFinished, actions, docs = "features/dupr-page/#tasks" }) {
     const [jobs, setJobs] = React.useState([]);
     const seen = React.useRef(new Map());
     const heard = React.useRef(onFinished);
@@ -457,7 +465,7 @@
       setJobs(now);
     }), []);
     if (!jobs.length && !actions) return null;
-    return h(Section, { title: "Tasks", docs: "features/dupr-page/#tasks" }, h(Card, null,
+    return h(Section, { title: "Tasks", docs: docs }, h(Card, null,
       actions,
       jobs.map((job) => {
         const percent = job.progress == null ? null : Math.round(job.progress * 100);
@@ -506,7 +514,6 @@
     });
   }
 
-
   // entries under Settings > Tools, drawn like Stash's own there ([path, label] each); a plugin can't add to the
   // settings sidebar. The first section there holds the playground link; Stash draws Scene Tools with the same one.
   const isTools = (node) => React.Children.toArray(node).some((child) => child.props &&
@@ -526,7 +533,6 @@
   const icon = (i, props) => (Icon && i ? h(Icon, { icon: i, fixedWidth: true, ...props }) : null);
 
   // stashnet-client: start (kit/stashnet-client.js of the StashNet repo, copied by kit/sync.py: edit it there, not here)
-  const STASHNET_PATH = "/plugins/stashnet";
   const STASHNET_DOCS = "https://evolite.github.io/stashnet/";
   const STASHNET_ASK = 'mutation StashNetAsk($args: Map) { runPluginOperation(plugin_id: "stashnet", args: $args) }';
 
@@ -568,12 +574,12 @@
     not_read: ["This was added or changed since StashNet last read text. Run Read text on the StashNet page.", "features/text-reading/"],
     too_long: ["This is longer than Text reading's longest scene or clip, so its text isn't read.", "features/text-reading/"],
     type_not_indexed: ["That kind isn't in StashNet's search index. Add it under Features → Visual search → Index.", "features/similar/"],
-    index_unreachable: ["The index couldn't be downloaded.", "developers/index-format/"],
+    index_unreachable: ["Couldn't download the index. Check the link.", "developers/index-format/"],
     not_an_index: ["That file isn't a performer index or a catalog.", "developers/index-format/"],
-    wrong_model: ["That index was made with another model.", "developers/index-format/"],
-    index_damaged: ["The download doesn't match the catalog: try again later.", "developers/index-format/"],
-    site_taken: ["Another index already has that site.", "developers/index-format/"],
-    catalog_unreachable: ["The catalog can't be downloaded, or isn't a catalog.", "developers/index-format/"],
+    wrong_model: ["That index was made with another model, so StashNet can't use it.", "developers/index-format/"],
+    index_damaged: ["The download was damaged: it doesn't match the catalog. Try again later.", "developers/index-format/"],
+    site_taken: ["Another performer index already uses that site.", "developers/index-format/"],
+    catalog_unreachable: ["That catalog can't be reached right now, or isn't a catalog. Try again later.", "developers/index-format/"],
     not_removable: ["StashNet didn't add that folder, so it leaves it alone. Remove it by hand.", "developers/index-format/"],
     not_a_url: ["That isn't a web address: it starts with http:// or https://.", null],
   };
@@ -620,8 +626,10 @@
       cuts: (g.cuts || []).map((c) => (ref(c) && Number.isFinite(c.at) && c.at >= 0
         ? { ...ref(c), at: c.at, ...(c.mirrored === true ? { mirrored: true } : {}) } : null)).filter(inScope),
       markers: (g.markers || []).map(ref).filter((r) => r && r.type === "marker"),
-    })).filter((g) => (g.keep && g.copies.length + g.cuts.length + g.markers.length) || (!g.keep && g.markers.length > 1));
+    })).filter(hasDuplicates);
   }
+  // a group worth showing: a keep with anything else, or markers only (two or more of the same moment)
+  const hasDuplicates = (g) => (g.keep && g.copies.length + g.cuts.length + g.markers.length) || (!g.keep && g.markers.length > 1);
 
   // ---- what Stash says now: every change is checked against this, just before it's made
   const fileOf = (item) => (item?.visual_files || item?.files || [])[0];
@@ -791,7 +799,7 @@
       copies: g.copies.filter((c) => !apart.has(pair(g.keep, c))),
       cuts: g.cuts.filter((c) => !apart.has(pair(g.keep, c))),
       markers: g.markers.filter((m) => !apart.has(pair(g.keep, m))) } : g)
-      .filter((g) => (g.keep && g.copies.length + g.cuts.length + g.markers.length) || (!g.keep && g.markers.length > 1));
+      .filter(hasDuplicates);
   }
   const clock = (s) => {
     if (s == null) return "";
@@ -854,10 +862,9 @@
   };
   function RoleBadge({ role, className = "" }) {
     const [variant, label] = ROLES[role];
-    return variant ? h(BS.Badge, { variant, className }, label) : h("span", { className: `badge dupes-keep-badge ${className}` }, label);
+    return h(BS.Badge, { variant, className: variant ? className : `dupes-keep-badge ${className}` }, label);
   }
 
-  // one item of a group: its role, picture, facts; the keep is chosen here
   // Stash's own Delete dialog, for removing copies: its markup, its wording and its two choices
   function RemoveDialog({ show, count, files, merged, busy, onHide, onRemove }) {
     const [choice, setChoice] = React.useState(REMOVE_CHOICE);
@@ -888,6 +895,7 @@
     : null;
   const filesOf = (item) => (item?.files || item?.visual_files || []).map((f) => f.path).filter(Boolean);
 
+  // one item of a group: its role, picture, facts; the keep is chosen here
   function Tile({ item, role, at, keep, onKeep, better, chips, marked, holds }) {
     const v = view(item);
     if (!v) return null;
@@ -1008,7 +1016,7 @@
     const [now, setNow] = React.useState(Date.now());
     React.useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
     const seconds = Math.round((now - since) / 1000);
-    return h(BsCard, { className: "dupr-card mt-2" },
+    return h(Card, null,
       h(Row, { busy: true, name: "Finding duplicates…", value: clock(seconds) }));
   }
 
@@ -1030,9 +1038,9 @@
           throw new Error("Needs StashNet with its duplicates call (API 2 or later), and Visual search on.");
         }
         // duplicates come from StashNet's search index: Visual search must be on, and working
-        if (health.features?.search === false) throw new Error("StashNet's Visual search is off: turn it on under StashNet → Features → Visual search, and run Update index.");
+        if (health.features?.search === false) throw new Error("StashNet's Visual search is off: turn it on under Features on the StashNet page, and run Update search index.");
         if (health.search?.problem) throw new Error(stashNetProblem(health.search.problem).text);
-        if (!health.search?.pictures) throw new Error("StashNet's search index is empty: run Update index on the StashNet page first.");
+        if (!health.search?.pictures) throw new Error("StashNet's search index is empty: run Update search index on the StashNet page first.");
         const saved = await loadSaved();
         setSettings((s) => ({ ...s, ...saved.options }));
         setApart(saved.apart);
@@ -1046,7 +1054,7 @@
     const [confirm, setConfirm] = React.useState(false);
 
     async function run() {
-      if (!scope.some((t) => t !== "marker")) {  // markers are only compared with videos
+      if (!scope.some((t) => t !== "marker")) {  // a marker only shows where a clip, picture or scene comes from
         setState({ error: "Nothing to compare: choose Clips, Pictures or Scenes. Markers only show where a video comes from." });
         return;
       }
@@ -1079,7 +1087,7 @@
               cuts: g.cuts.filter((c) => !marked.includes(c)),
               markers: g.markers.filter((m) => String(items[key(m)]?.scene?.id) !== String(keep.id)) };
           })
-          .filter((g) => (g.keep && g.copies.length + g.cuts.length + g.markers.length) || (!g.keep && g.markers.length > 1))
+          .filter(hasDuplicates)
           .sort((a, b) => duplicates(b) - duplicates(a));  // most duplicates first; ties keep StashNet's order
         setState({ groups: found, items, scope: scope.join(), took: (Date.now() - started) / 1000 });
       } catch (e) {
@@ -1131,26 +1139,27 @@
       if (skipped.length) toast.error(`${skipped.length} not removed. ${skipped.slice(0, 3).join(" · ")}${skipped.length > 3 ? " …" : ""}`);
     }
 
-    return h("div", { className: "container-fluid dupr-page dupes-page", ref: (el) => readTheme(el, "dupr") },
-      h(Title, { text: "DeDuplicatorrr", docs: `${DOCS}${PAGE_DOCS}`, to: STASHNET, toLabel: "← StashNet", version , repo: "evolite/deduplicatorrr" }),
+    return h("div", { className: "container-fluid dupr-page", ref: (el) => readTheme(el, "dupr") },
+      h(Title, { text: "DeDuplicatorrr", docs: `${DOCS}${PAGE_DOCS}`, to: STASHNET, toLabel: "← StashNet", version, repo: "evolite/deduplicatorrr" }),
 
-      h(BsCard, { className: "dupr-card dupes-legend mt-3" },
+      h(Card, null,
         // the same rows as everywhere: the role's badge as the name, what it means under it
         [["keep", groups.length], ["copy", copies], ["cut", cuts], ["marker", markers]].map(([role, n]) =>
           h(Row, { key: role, name: h(RoleBadge, { role }), sub: ROLES[role][2], value: state.groups ? n : "–" }))),
 
-      h("h6", { className: "text-muted mt-3" }, "Compare", h(Help, { docs: PAGE_DOCS, about: "what is compared" })),
-      h(BsCard, { className: "dupr-card" },
+      h(Card, { title: "Compare", docs: PAGE_DOCS },
         h(Row, { state: "info", name: "Look in", sub: "Clips and Pictures are both Images in Stash: a clip is a video there, a picture a photo. A picture is only ever a copy of another picture. Markers are never removed: they only show where a video comes from." },
           h("div", { className: "dupes-kinds" }, [KINDS.slice(0, 2), KINDS.slice(2)].map((part, n) => h("div", { key: n, className: "dupes-kind-part" },
             h("span", { className: "small text-muted dupes-kind-label" }, n === 0 ? "Images" : "Scenes"),
-            part.map(([type, label]) => h(Form.Check, {  // Stash's own switches, as on its Settings pages
-              key: type, type: "switch", id: `dupr-kind-${type}`, disabled: !indexed?.includes(typeOfKind(type)),
-              title: indexed && !indexed.includes(typeOfKind(type)) ? "Not in StashNet's index: add it under StashNet → Features → Visual search → Index" : KIND_HINTS[type],
-              checked: !!scope?.includes(type),
-              onChange: () => scope && setScope(scope.includes(type) ? scope.filter((t) => t !== type) : [...scope, type]),
-              label: h(React.Fragment, null, icon({ clip: SOLID.faFilm, picture: SOLID.faImage, scene: SOLID.faVideo, marker: SOLID.faLocationDot || SOLID.faMapMarkerAlt }[type], { className: "mr-1" }), label),
-            })))))),
+            // the kit's switches, Stash's own as on its Settings pages
+            h(Segments, { label: n === 0 ? "Images" : "Scenes", multi: true,
+              options: part.map(([type, label]) => ({
+                value: type, disabled: !indexed?.includes(typeOfKind(type)),
+                title: indexed && !indexed.includes(typeOfKind(type)) ? "Not in StashNet's index: add it under Features on the StashNet page (Visual search → Index)" : KIND_HINTS[type],
+                name: h(React.Fragment, null, icon({ clip: SOLID.faFilm, picture: SOLID.faImage, scene: SOLID.faVideo, marker: SOLID.faLocationDot || SOLID.faMapMarkerAlt }[type], { className: "mr-1" }), label),
+              })),
+              isOn: (type) => !!scope?.includes(type),
+              onPick: (type) => scope && setScope(scope.includes(type) ? scope.filter((t) => t !== type) : [...scope, type]) }))))),
         h(Row, { state: !state.groups || stale ? "run" : "ok", name: state.groups ? (stale ? (indexChanged ? "StashNet's index has changed" : "Look in has changed") : "Looked for duplicates") : "Look for duplicates",
           sub: state.groups ? (stale ? "Run again to see what's there now." : "Run again after StashNet has indexed what's new.")
             : "Asks StashNet which videos and pictures are the same." },
@@ -1170,16 +1179,16 @@
         h(Row, { state: "info", name: "Mark where cuts start", sub: "Cut groups get a button that adds a marker to the full scene where the shorter part starts. Off: cuts are only shown." }, h(Switch, { id: "dupes-mark-cuts", label: "Mark where cuts start", on: settings.markCuts, onChange: set("markCuts") }))),
 
       h("div", { className: "dupes-groups-head mt-4" },
-        h("h5", { className: "mb-0" }, "Groups", h(Help, { docs: PAGE_DOCS, about: "groups" })),
+        h(Heading, { text: "Groups", docs: PAGE_DOCS, className: "mb-0" }),
         state.groups && h("span", { className: "text-muted" }, `${groups.length} to review`,
           state.took != null && ` · found in ${state.took < 60 ? `${Math.max(1, Math.round(state.took))} s` : clock(state.took)}`),
         copies > 0 && h(Button, { variant: "danger", size: "sm", className: "ml-auto", onClick: () => setConfirm(true) }, `Remove all ${copies} copies…`)),
 
       state.loading && h(Waiting, { since: state.since }),
-      state.error && h(BsCard, { className: "dupr-card" }, h(Row, { state: "warn", name: "StashNet couldn't answer", sub: state.error })),
-      !state.groups && !state.loading && !state.error && h("p", { className: "text-muted mt-3" }, "Press Run to look for duplicates."),
-      state.groups && !groups.length && h("p", { className: "text-muted mt-3" }, "Nothing left to review."),
-      removing && h("div", { className: "py-2 text-muted" }, `Removing… ${removing}`),
+      state.error && h(Card, null, h(Row, { state: "warn", name: "StashNet couldn't answer", sub: state.error })),
+      !state.groups && !state.loading && !state.error && h(Card, null, h(Row, { state: "info", name: "Press Run to look for duplicates." })),
+      state.groups && !groups.length && h(Card, null, h(Row, { state: "ok", name: "Nothing left to review." })),
+      removing && h(Card, null, h(Row, { busy: true, name: `Removing… ${removing}` })),
       groups.map((g) => h(Group, { key: groupKey(g), index: groupKey(g), group: g, items: state.items, settings, onDone: finish, onApart: markApart })),
 
       h(RemoveDialog, { show: confirm, count: copies, busy: Boolean(removing),

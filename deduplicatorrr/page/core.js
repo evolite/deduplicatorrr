@@ -239,8 +239,6 @@
       h(Modal.Footer, null, h(Button, { variant: "secondary", onClick: done }, "Got it")));
   }
 
-  // One line of a card: badge, name with its description under it, value, buttons. The ? to its docs ends the
-  // description, as on Stash's settings (after the name when there's none). `below`: a full-width line under it.
   // a row's check is being made: Stash's own LoadingIndicator, where the badge goes
   const Loading = api.components?.LoadingIndicator;
   // in the box a state icon takes, so a name doesn't move when its check is done
@@ -250,7 +248,9 @@
       : h(BS.Spinner, { animation: "border", size: "sm", role: "status" }));
   }
 
-  // every row has the same columns: state (empty when it has none), name, value, actions
+  // One line of a card: badge, name with its description under it, value, buttons. The ? to its docs ends the
+  // description, as on Stash's settings (after the name when there's none). `below`: a full-width line under it.
+  // Every row has the same columns: state (empty when it has none), name, value, actions.
   function Row({ state, name, sub, value, docs, below, busy, children }) {
     const help = docs && h(Help, { docs, about: typeof name === "string" ? name : "this row" });
     return h("div", { className: "dupr-row" },
@@ -260,7 +260,6 @@
       h("div", { className: "dupr-actions" }, children),
       below && h("div", { className: "dupr-below" }, below));
   }
-
 
   // The user's theme as Stash draws it: read from hidden elements with Stash's own classes, and kept as variables
   // on the page, so every colour, line and corner here follows the theme (a theme styles .btn-primary and .card,
@@ -333,9 +332,9 @@
     }, Icon && QUESTION ? h(Icon, { icon: QUESTION }) : "?");
   }
   const Heading = ({ text, docs, className }) => h("h5", { className }, text, h(Help, { docs, about: text }));
-  // one part of the page: a heading, then its cards (each with an h6 title)
   // the section a fold is in, so "Steps" of Performers and of Visual search remember their state apart
   const SectionName = React.createContext("");
+  // one part of the page: a heading, then its cards (each with an h6 title)
   const Section = ({ title, docs, children }) => h("section", { className: "dupr-section" },
     h(Heading, { text: title, docs }), h(SectionName.Provider, { value: title }, children));
 
@@ -362,7 +361,6 @@
   // the state that needs the most: Fix, then Run, then Info, then OK
   const worstState = (states) => ["warn", "run", "info", "ok"].find((state) => states.includes(state)) || "ok";
   const needsYou = (state) => state === "warn" || state === "run";
-
 
   // a box that folds open: badge, name, what's chosen or in it, and ▾
   function FoldHead({ badge, name, summary, open, onToggle, attention, disabled }) {
@@ -441,9 +439,19 @@
     }, state || label);
   }
 
+  // Asks before something that can't be undone easily, in Stash's own dialog: Cancel, and the action (danger by default)
+  function Confirm({ title, text, action, variant = "danger", onCancel, onConfirm }) {
+    return h(Modal, { show: true, onHide: onCancel },
+      h(Modal.Header, { closeButton: true }, h(Modal.Title, null, title)),
+      h(Modal.Body, null, text),
+      h(Modal.Footer, null,
+        h(Button, { variant: "secondary", onClick: onCancel }, "Cancel"),
+        h(Button, { variant: variant, onClick: onConfirm }, action)));
+  }
+
   // Stash's own task queue, as Settings → Tasks shows it: only while something is queued or running. `onFinished`
   // hears the descriptions of the tasks that ended (a page checks again, as they may have changed what it counts).
-  function StashTasks({ onFinished, actions, docs }) {
+  function StashTasks({ onFinished, actions, docs = "features/dupr-page/#tasks" }) {
     const [jobs, setJobs] = React.useState([]);
     const seen = React.useRef(new Map());
     const heard = React.useRef(onFinished);
@@ -456,7 +464,7 @@
       setJobs(now);
     }), []);
     if (!jobs.length && !actions) return null;
-    return h(Section, { title: "Tasks", docs: "features/dupr-page/#tasks" }, h(Card, null,
+    return h(Section, { title: "Tasks", docs: docs }, h(Card, null,
       actions,
       jobs.map((job) => {
         const percent = job.progress == null ? null : Math.round(job.progress * 100);
@@ -505,7 +513,6 @@
     });
   }
 
-
   // entries under Settings > Tools, drawn like Stash's own there ([path, label] each); a plugin can't add to the
   // settings sidebar. The first section there holds the playground link; Stash draws Scene Tools with the same one.
   const isTools = (node) => React.Children.toArray(node).some((child) => child.props &&
@@ -525,7 +532,6 @@
   const icon = (i, props) => (Icon && i ? h(Icon, { icon: i, fixedWidth: true, ...props }) : null);
 
   // stashnet-client: start (kit/stashnet-client.js of the StashNet repo, copied by kit/sync.py: edit it there, not here)
-  const STASHNET_PATH = "/plugins/stashnet";
   const STASHNET_DOCS = "https://evolite.github.io/stashnet/";
   const STASHNET_ASK = 'mutation StashNetAsk($args: Map) { runPluginOperation(plugin_id: "stashnet", args: $args) }';
 
@@ -567,12 +573,12 @@
     not_read: ["This was added or changed since StashNet last read text. Run Read text on the StashNet page.", "features/text-reading/"],
     too_long: ["This is longer than Text reading's longest scene or clip, so its text isn't read.", "features/text-reading/"],
     type_not_indexed: ["That kind isn't in StashNet's search index. Add it under Features → Visual search → Index.", "features/similar/"],
-    index_unreachable: ["The index couldn't be downloaded.", "developers/index-format/"],
+    index_unreachable: ["Couldn't download the index. Check the link.", "developers/index-format/"],
     not_an_index: ["That file isn't a performer index or a catalog.", "developers/index-format/"],
-    wrong_model: ["That index was made with another model.", "developers/index-format/"],
-    index_damaged: ["The download doesn't match the catalog: try again later.", "developers/index-format/"],
-    site_taken: ["Another index already has that site.", "developers/index-format/"],
-    catalog_unreachable: ["The catalog can't be downloaded, or isn't a catalog.", "developers/index-format/"],
+    wrong_model: ["That index was made with another model, so StashNet can't use it.", "developers/index-format/"],
+    index_damaged: ["The download was damaged: it doesn't match the catalog. Try again later.", "developers/index-format/"],
+    site_taken: ["Another performer index already uses that site.", "developers/index-format/"],
+    catalog_unreachable: ["That catalog can't be reached right now, or isn't a catalog. Try again later.", "developers/index-format/"],
     not_removable: ["StashNet didn't add that folder, so it leaves it alone. Remove it by hand.", "developers/index-format/"],
     not_a_url: ["That isn't a web address: it starts with http:// or https://.", null],
   };

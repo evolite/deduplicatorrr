@@ -15,7 +15,7 @@
     const [now, setNow] = React.useState(Date.now());
     React.useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
     const seconds = Math.round((now - since) / 1000);
-    return h(BsCard, { className: "dupr-card mt-2" },
+    return h(Card, null,
       h(Row, { busy: true, name: "Finding duplicates…", value: clock(seconds) }));
   }
 
@@ -37,9 +37,9 @@
           throw new Error("Needs StashNet with its duplicates call (API 2 or later), and Visual search on.");
         }
         // duplicates come from StashNet's search index: Visual search must be on, and working
-        if (health.features?.search === false) throw new Error("StashNet's Visual search is off: turn it on under StashNet → Features → Visual search, and run Update index.");
+        if (health.features?.search === false) throw new Error("StashNet's Visual search is off: turn it on under Features on the StashNet page, and run Update search index.");
         if (health.search?.problem) throw new Error(stashNetProblem(health.search.problem).text);
-        if (!health.search?.pictures) throw new Error("StashNet's search index is empty: run Update index on the StashNet page first.");
+        if (!health.search?.pictures) throw new Error("StashNet's search index is empty: run Update search index on the StashNet page first.");
         const saved = await loadSaved();
         setSettings((s) => ({ ...s, ...saved.options }));
         setApart(saved.apart);
@@ -53,7 +53,7 @@
     const [confirm, setConfirm] = React.useState(false);
 
     async function run() {
-      if (!scope.some((t) => t !== "marker")) {  // markers are only compared with videos
+      if (!scope.some((t) => t !== "marker")) {  // a marker only shows where a clip, picture or scene comes from
         setState({ error: "Nothing to compare: choose Clips, Pictures or Scenes. Markers only show where a video comes from." });
         return;
       }
@@ -86,7 +86,7 @@
               cuts: g.cuts.filter((c) => !marked.includes(c)),
               markers: g.markers.filter((m) => String(items[key(m)]?.scene?.id) !== String(keep.id)) };
           })
-          .filter((g) => (g.keep && g.copies.length + g.cuts.length + g.markers.length) || (!g.keep && g.markers.length > 1))
+          .filter(hasDuplicates)
           .sort((a, b) => duplicates(b) - duplicates(a));  // most duplicates first; ties keep StashNet's order
         setState({ groups: found, items, scope: scope.join(), took: (Date.now() - started) / 1000 });
       } catch (e) {
@@ -138,26 +138,27 @@
       if (skipped.length) toast.error(`${skipped.length} not removed. ${skipped.slice(0, 3).join(" · ")}${skipped.length > 3 ? " …" : ""}`);
     }
 
-    return h("div", { className: "container-fluid dupr-page dupes-page", ref: (el) => readTheme(el, "dupr") },
-      h(Title, { text: "DeDuplicatorrr", docs: `${DOCS}${PAGE_DOCS}`, to: STASHNET, toLabel: "← StashNet", version , repo: "evolite/deduplicatorrr" }),
+    return h("div", { className: "container-fluid dupr-page", ref: (el) => readTheme(el, "dupr") },
+      h(Title, { text: "DeDuplicatorrr", docs: `${DOCS}${PAGE_DOCS}`, to: STASHNET, toLabel: "← StashNet", version, repo: "evolite/deduplicatorrr" }),
 
-      h(BsCard, { className: "dupr-card dupes-legend mt-3" },
+      h(Card, null,
         // the same rows as everywhere: the role's badge as the name, what it means under it
         [["keep", groups.length], ["copy", copies], ["cut", cuts], ["marker", markers]].map(([role, n]) =>
           h(Row, { key: role, name: h(RoleBadge, { role }), sub: ROLES[role][2], value: state.groups ? n : "–" }))),
 
-      h("h6", { className: "text-muted mt-3" }, "Compare", h(Help, { docs: PAGE_DOCS, about: "what is compared" })),
-      h(BsCard, { className: "dupr-card" },
+      h(Card, { title: "Compare", docs: PAGE_DOCS },
         h(Row, { state: "info", name: "Look in", sub: "Clips and Pictures are both Images in Stash: a clip is a video there, a picture a photo. A picture is only ever a copy of another picture. Markers are never removed: they only show where a video comes from." },
           h("div", { className: "dupes-kinds" }, [KINDS.slice(0, 2), KINDS.slice(2)].map((part, n) => h("div", { key: n, className: "dupes-kind-part" },
             h("span", { className: "small text-muted dupes-kind-label" }, n === 0 ? "Images" : "Scenes"),
-            part.map(([type, label]) => h(Form.Check, {  // Stash's own switches, as on its Settings pages
-              key: type, type: "switch", id: `dupr-kind-${type}`, disabled: !indexed?.includes(typeOfKind(type)),
-              title: indexed && !indexed.includes(typeOfKind(type)) ? "Not in StashNet's index: add it under StashNet → Features → Visual search → Index" : KIND_HINTS[type],
-              checked: !!scope?.includes(type),
-              onChange: () => scope && setScope(scope.includes(type) ? scope.filter((t) => t !== type) : [...scope, type]),
-              label: h(React.Fragment, null, icon({ clip: SOLID.faFilm, picture: SOLID.faImage, scene: SOLID.faVideo, marker: SOLID.faLocationDot || SOLID.faMapMarkerAlt }[type], { className: "mr-1" }), label),
-            })))))),
+            // the kit's switches, Stash's own as on its Settings pages
+            h(Segments, { label: n === 0 ? "Images" : "Scenes", multi: true,
+              options: part.map(([type, label]) => ({
+                value: type, disabled: !indexed?.includes(typeOfKind(type)),
+                title: indexed && !indexed.includes(typeOfKind(type)) ? "Not in StashNet's index: add it under Features on the StashNet page (Visual search → Index)" : KIND_HINTS[type],
+                name: h(React.Fragment, null, icon({ clip: SOLID.faFilm, picture: SOLID.faImage, scene: SOLID.faVideo, marker: SOLID.faLocationDot || SOLID.faMapMarkerAlt }[type], { className: "mr-1" }), label),
+              })),
+              isOn: (type) => !!scope?.includes(type),
+              onPick: (type) => scope && setScope(scope.includes(type) ? scope.filter((t) => t !== type) : [...scope, type]) }))))),
         h(Row, { state: !state.groups || stale ? "run" : "ok", name: state.groups ? (stale ? (indexChanged ? "StashNet's index has changed" : "Look in has changed") : "Looked for duplicates") : "Look for duplicates",
           sub: state.groups ? (stale ? "Run again to see what's there now." : "Run again after StashNet has indexed what's new.")
             : "Asks StashNet which videos and pictures are the same." },
@@ -177,16 +178,16 @@
         h(Row, { state: "info", name: "Mark where cuts start", sub: "Cut groups get a button that adds a marker to the full scene where the shorter part starts. Off: cuts are only shown." }, h(Switch, { id: "dupes-mark-cuts", label: "Mark where cuts start", on: settings.markCuts, onChange: set("markCuts") }))),
 
       h("div", { className: "dupes-groups-head mt-4" },
-        h("h5", { className: "mb-0" }, "Groups", h(Help, { docs: PAGE_DOCS, about: "groups" })),
+        h(Heading, { text: "Groups", docs: PAGE_DOCS, className: "mb-0" }),
         state.groups && h("span", { className: "text-muted" }, `${groups.length} to review`,
           state.took != null && ` · found in ${state.took < 60 ? `${Math.max(1, Math.round(state.took))} s` : clock(state.took)}`),
         copies > 0 && h(Button, { variant: "danger", size: "sm", className: "ml-auto", onClick: () => setConfirm(true) }, `Remove all ${copies} copies…`)),
 
       state.loading && h(Waiting, { since: state.since }),
-      state.error && h(BsCard, { className: "dupr-card" }, h(Row, { state: "warn", name: "StashNet couldn't answer", sub: state.error })),
-      !state.groups && !state.loading && !state.error && h("p", { className: "text-muted mt-3" }, "Press Run to look for duplicates."),
-      state.groups && !groups.length && h("p", { className: "text-muted mt-3" }, "Nothing left to review."),
-      removing && h("div", { className: "py-2 text-muted" }, `Removing… ${removing}`),
+      state.error && h(Card, null, h(Row, { state: "warn", name: "StashNet couldn't answer", sub: state.error })),
+      !state.groups && !state.loading && !state.error && h(Card, null, h(Row, { state: "info", name: "Press Run to look for duplicates." })),
+      state.groups && !groups.length && h(Card, null, h(Row, { state: "ok", name: "Nothing left to review." })),
+      removing && h(Card, null, h(Row, { busy: true, name: `Removing… ${removing}` })),
       groups.map((g) => h(Group, { key: groupKey(g), index: groupKey(g), group: g, items: state.items, settings, onDone: finish, onApart: markApart })),
 
       h(RemoveDialog, { show: confirm, count: copies, busy: Boolean(removing),

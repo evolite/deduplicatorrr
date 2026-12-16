@@ -19,7 +19,7 @@
       copies: g.copies.filter((c) => !apart.has(pair(g.keep, c))),
       cuts: g.cuts.filter((c) => !apart.has(pair(g.keep, c))),
       markers: g.markers.filter((m) => !apart.has(pair(g.keep, m))) } : g)
-      .filter((g) => (g.keep && g.copies.length + g.cuts.length + g.markers.length) || (!g.keep && g.markers.length > 1));
+      .filter(hasDuplicates);
   }
   const clock = (s) => {
     if (s == null) return "";
@@ -82,10 +82,9 @@
   };
   function RoleBadge({ role, className = "" }) {
     const [variant, label] = ROLES[role];
-    return variant ? h(BS.Badge, { variant, className }, label) : h("span", { className: `badge dupes-keep-badge ${className}` }, label);
+    return h(BS.Badge, { variant, className: variant ? className : `dupes-keep-badge ${className}` }, label);
   }
 
-  // one item of a group: its role, picture, facts; the keep is chosen here
   // Stash's own Delete dialog, for removing copies: its markup, its wording and its two choices
   function RemoveDialog({ show, count, files, merged, busy, onHide, onRemove }) {
     const [choice, setChoice] = React.useState(REMOVE_CHOICE);
@@ -116,6 +115,7 @@
     : null;
   const filesOf = (item) => (item?.files || item?.visual_files || []).map((f) => f.path).filter(Boolean);
 
+  // one item of a group: its role, picture, facts; the keep is chosen here
   function Tile({ item, role, at, keep, onKeep, better, chips, marked, holds }) {
     const v = view(item);
     if (!v) return null;

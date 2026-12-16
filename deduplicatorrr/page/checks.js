@@ -10,8 +10,10 @@
       cuts: (g.cuts || []).map((c) => (ref(c) && Number.isFinite(c.at) && c.at >= 0
         ? { ...ref(c), at: c.at, ...(c.mirrored === true ? { mirrored: true } : {}) } : null)).filter(inScope),
       markers: (g.markers || []).map(ref).filter((r) => r && r.type === "marker"),
-    })).filter((g) => (g.keep && g.copies.length + g.cuts.length + g.markers.length) || (!g.keep && g.markers.length > 1));
+    })).filter(hasDuplicates);
   }
+  // a group worth showing: a keep with anything else, or markers only (two or more of the same moment)
+  const hasDuplicates = (g) => (g.keep && g.copies.length + g.cuts.length + g.markers.length) || (!g.keep && g.markers.length > 1);
 
   // ---- what Stash says now: every change is checked against this, just before it's made
   const fileOf = (item) => (item?.visual_files || item?.files || [])[0];
