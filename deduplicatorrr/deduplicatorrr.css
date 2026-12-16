@@ -2,7 +2,7 @@
    come from the user's theme as --dupr-* variables (readTheme, in the kit). */
 /* stash-tool-kit: start (kit/tool-kit.css of the StashNet repo, copied by kit/sync.py: edit it there, not here) */
 :root {
-  --dupr-accent: currentColor; --dupr-muted: currentColor; --dupr-card: transparent; --dupr-line: rgba(128, 128, 128, 0.3);
+  --dupr-accent: currentColor; --dupr-accent-text: #fff; --dupr-muted: currentColor; --dupr-card: transparent; --dupr-line: rgba(128, 128, 128, 0.3);
   --dupr-radius: 0.25rem; --dupr-success: #0f9960; --dupr-warning: #d9822b; --dupr-danger: #db3737;
   --dupr-hover: rgba(128, 128, 128, 0.08); --dupr-active: rgba(128, 128, 128, 0.12);
 }
@@ -14,13 +14,14 @@
 .dupr-section > h5 { margin-bottom: 0; }
 .dupr-card { display: block; padding: 0.25rem 0.9rem; margin: 0 0 0.5rem; }  /* all margins: themes give .card side ones */
 .dupr-card > * + * { border-top: 1px solid var(--dupr-line); }
-.dupr-row { display: grid; grid-template-columns: 3rem minmax(0, 1fr) auto auto; gap: 0.6rem; align-items: center;
+/* the state column is the badge's width (.dupr-state), so a row's name lines up with its fold's name; the badge is
+   centred on the row's text, its sub line included */
+.dupr-row { display: grid; grid-template-columns: 1.4375rem minmax(0, 1fr) auto auto; gap: 0.6rem; align-items: center;
   padding: 0.5rem 0; overflow-wrap: anywhere; }
-.dupr-row-bare { grid-template-columns: minmax(0, 1fr) auto auto; }
+.dupr-row > :first-child { display: flex; align-items: center; justify-content: center; }
 .dupr-below { grid-column: 2 / -1; }
-.dupr-row-bare .dupr-below { grid-column: 1 / -1; }
 .dupr-value { text-align: right; font-variant-numeric: tabular-nums; }
-.dupr-actions { display: flex; gap: 0.5rem; }
+.dupr-actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
 .dupr-actions .btn, .dupr-segments .btn { white-space: nowrap; }
 /* OK and Info as Stash's icons, in the badge's place; a check being made takes the same box */
 .dupr-state { display: inline-flex; flex: 0 0 auto; justify-content: center; align-items: center; width: 1.25em;
@@ -49,12 +50,11 @@
 .dupes-groups-head { display: flex; align-items: baseline; gap: 0.75rem; margin-bottom: 0.25rem; }
 .dupes-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 0.75rem; padding: 0.75rem 0; }
 .dupr-card > .dupes-tiles + * { border-top: 0; }
-.dupes-tile { display: flex; flex-direction: column; border: 1px solid var(--dupr-line, rgba(128,128,128,.3)); border-radius: var(--dupr-radius, .5rem);
-  overflow: hidden; background: var(--dupr-card, transparent); }
-.dupes-tile.keep { border-color: var(--dupr-accent, currentColor); box-shadow: 0 0 0 1px var(--dupr-accent, currentColor); }
-.dupes-keep-badge { background: var(--dupr-accent, #137cbd); color: var(--dupr-accent-text, #fff); }
-.dupes-thumb { position: relative; aspect-ratio: 16 / 9; background: rgba(0, 0, 0, 0.35); }
-.dupes-thumb { overflow: hidden; }
+.dupes-tile { display: flex; flex-direction: column; border: 1px solid var(--dupr-line); border-radius: var(--dupr-radius);
+  overflow: hidden; background: var(--dupr-card); }
+.dupes-tile.keep { border-color: var(--dupr-accent); box-shadow: 0 0 0 1px var(--dupr-accent); }
+.dupes-keep-badge { background: var(--dupr-accent); color: var(--dupr-accent-text); }
+.dupes-thumb { position: relative; aspect-ratio: 16 / 9; background: rgba(0, 0, 0, 0.35); overflow: hidden; }  /* letterbox behind a picture */
 .dupes-thumb img, .dupes-thumb video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .dupes-role { position: absolute; left: 0.4rem; top: 0.4rem; z-index: 1; }
 .dupes-tile-body { padding: 0.6rem 0.75rem 0.75rem; display: flex; flex-direction: column; gap: 0.2rem; min-width: 0; }
@@ -64,8 +64,6 @@
 .dupes-facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .dupes-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dupes-group-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding: 0.75rem 0; }
-/* the legend: a badge, what it means, how many */
-.dupes-legend .dupr-row { grid-template-columns: 4rem minmax(0, 1fr) auto 0; }
 
 /* Look in: Clips and Pictures under "Images", Scenes and Markers under "Scenes" */
 .dupes-kinds { display: flex; flex-wrap: wrap; gap: 1rem; justify-content: flex-end; }
@@ -75,10 +73,10 @@
 .dupes-files { padding-left: 1.25rem; overflow-wrap: anywhere; }
 .dupes-chips { display: flex; flex-wrap: wrap; gap: 0.25rem; margin: 0.35rem 0 0.15rem; }
 .dupes-chip {
-  border: 1px solid var(--dupr-line, rgba(255, 255, 255, 0.15));
-  border-radius: calc(var(--dupr-radius, 0.25rem) / 2);
+  border: 1px solid var(--dupr-line);
+  border-radius: calc(var(--dupr-radius) / 2);
   padding: 0 0.4rem;
-  color: var(--dupr-muted, #8a9ba8);
+  color: var(--dupr-muted);
   cursor: default;
 }
-.dupes-chip.text-success { color: var(--dupr-success, #0f9960); border-color: currentColor; }
+.dupes-chip.text-success { color: var(--dupr-success); border-color: currentColor; }

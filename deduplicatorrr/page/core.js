@@ -250,11 +250,11 @@
       : h(BS.Spinner, { animation: "border", size: "sm", role: "status" }));
   }
 
-  // `bare`: a row with no state, and no room left for one
-  function Row({ state, name, sub, value, docs, below, busy, bare, children }) {
+  // every row has the same columns: state (empty when it has none), name, value, actions
+  function Row({ state, name, sub, value, docs, below, busy, children }) {
     const help = docs && h(Help, { docs, about: typeof name === "string" ? name : "this row" });
-    return h("div", { className: bare ? "dupr-row dupr-row-bare" : "dupr-row" },
-      !bare && h("div", null, busy ? h(Busy) : state && h(Badge, { state })),
+    return h("div", { className: "dupr-row" },
+      h("div", null, busy ? h(Busy) : state && h(Badge, { state })),
       h("div", null, name, !sub && help, sub && h("div", { className: "small text-muted" }, sub, help)),
       h("div", { className: "dupr-value" }, value),
       h("div", { className: "dupr-actions" }, children),
@@ -262,12 +262,27 @@
   }
 
 
-  // The user's theme as Stash draws it: read once from hidden elements with Stash's own classes, and kept as variables
+  // The user's theme as Stash draws it: read from hidden elements with Stash's own classes, and kept as variables
   // on the page, so every colour, line and corner here follows the theme (a theme styles .btn-primary and .card,
-  // often not Bootstrap's --primary variable).
+  // often not Bootstrap's --primary variable). After a hard reload the page can draw before the theme's stylesheet
+  // has loaded, so it's read again when the page has loaded and whenever a stylesheet is added or loads.
   function readTheme(el, prefix) {
     if (!el || el.dataset.theme) return;
     el.dataset.theme = "read";
+    const read = () => { if (el.isConnected) readThemeNow(el, prefix); else watch.disconnect(); };
+    const again = () => requestAnimationFrame(read);
+    const listen = (node) => { if (node.tagName === "LINK") node.addEventListener("load", again, { once: true }); };
+    const watch = new MutationObserver((changes) => {
+      changes.forEach((change) => change.addedNodes.forEach(listen));
+      again();
+    });
+    watch.observe(document.head, { childList: true });
+    document.querySelectorAll("link[rel='stylesheet']").forEach(listen);
+    if (document.readyState !== "complete") window.addEventListener("load", again, { once: true });
+    read();
+  }
+
+  function readThemeNow(el, prefix) {
     const probe = (tag, className) => {
       const e = document.createElement(tag);
       e.className = className;
@@ -403,7 +418,7 @@
   }
 
   // A button for work Stash queues: it stays "Queued" until the job is done and the page has been checked again.
-  function TaskButton({ label, run, done, job, title, disabled }) {
+  function TaskButton({ label, run, done, job, title, disabled, variant = "secondary" }) {
     const [state, setState] = React.useState(null);
     const alive = React.useRef(true);
     React.useEffect(() => () => { alive.current = false; }, []);
@@ -419,7 +434,7 @@
       }
     }
     return h(Button, {
-      size: "sm", variant: "secondary",  // an action, as Stash's task buttons
+      size: "sm", variant,  // an action, as Stash's task buttons; danger for one that replaces something
       disabled: disabled || state === "Queued" || state === "Running",
       title,
       onClick: () => follow(run),

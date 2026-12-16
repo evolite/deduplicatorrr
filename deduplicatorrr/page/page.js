@@ -16,7 +16,7 @@
     React.useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
     const seconds = Math.round((now - since) / 1000);
     return h(BsCard, { className: "dupr-card mt-2" },
-      h(Row, { bare: true, name: "Finding duplicates…", value: clock(seconds) }));
+      h(Row, { busy: true, name: "Finding duplicates…", value: clock(seconds) }));
   }
 
 
@@ -142,16 +142,13 @@
       h(Title, { text: "DeDuplicatorrr", docs: `${DOCS}${PAGE_DOCS}`, to: STASHNET, toLabel: "← StashNet", version , repo: "evolite/deduplicatorrr" }),
 
       h(BsCard, { className: "dupr-card dupes-legend mt-3" },
+        // the same rows as everywhere: the role's badge as the name, what it means under it
         [["keep", groups.length], ["copy", copies], ["cut", cuts], ["marker", markers]].map(([role, n]) =>
-          h("div", { key: role, className: "dupr-row" },
-            h("div", null, h(RoleBadge, { role })),
-            h("div", { className: "small text-muted" }, ROLES[role][2]),
-            h("div", { className: "dupr-value" }, state.groups ? n : "–"),
-            h("div")))),
+          h(Row, { key: role, name: h(RoleBadge, { role }), sub: ROLES[role][2], value: state.groups ? n : "–" }))),
 
       h("h6", { className: "text-muted mt-3" }, "Compare", h(Help, { docs: PAGE_DOCS, about: "what is compared" })),
       h(BsCard, { className: "dupr-card" },
-        h(Row, { bare: true, name: "Look in", sub: "Clips and Pictures are both Images in Stash: a clip is a video there, a picture a photo. A picture is only ever a copy of another picture. Markers are never removed: they only show where a video comes from." },
+        h(Row, { state: "info", name: "Look in", sub: "Clips and Pictures are both Images in Stash: a clip is a video there, a picture a photo. A picture is only ever a copy of another picture. Markers are never removed: they only show where a video comes from." },
           h("div", { className: "dupes-kinds" }, [KINDS.slice(0, 2), KINDS.slice(2)].map((part, n) => h("div", { key: n, className: "dupes-kind-part" },
             h("span", { className: "small text-muted dupes-kind-label" }, n === 0 ? "Images" : "Scenes"),
             part.map(([type, label]) => h(Form.Check, {  // Stash's own switches, as on its Settings pages
@@ -161,10 +158,10 @@
               onChange: () => scope && setScope(scope.includes(type) ? scope.filter((t) => t !== type) : [...scope, type]),
               label: h(React.Fragment, null, icon({ clip: SOLID.faFilm, picture: SOLID.faImage, scene: SOLID.faVideo, marker: SOLID.faLocationDot || SOLID.faMapMarkerAlt }[type], { className: "mr-1" }), label),
             })))))),
-        h(Row, { bare: true, name: state.groups ? (stale ? (indexChanged ? "StashNet's index has changed" : "Look in has changed") : "Looked for duplicates") : "Look for duplicates",
+        h(Row, { state: !state.groups || stale ? "run" : "ok", name: state.groups ? (stale ? (indexChanged ? "StashNet's index has changed" : "Look in has changed") : "Looked for duplicates") : "Look for duplicates",
           sub: state.groups ? (stale ? "Run again to see what's there now." : "Run again after StashNet has indexed what's new.")
             : "Asks StashNet which videos and pictures are the same." },
-          h(Button, { variant: "secondary", disabled: !scope || state.loading, onClick: run },
+          h(Button, { size: "sm", variant: "secondary", disabled: !scope || state.loading, onClick: run },
             state.loading ? "Running…" : state.groups ? "Run again" : "Run"))),
 
       h(StashTasks, { onFinished: tasksEnded, docs: PAGE_DOCS }),
@@ -175,9 +172,9 @@
           (settings.moveTags || settings.moveCounts ? `${[settings.moveTags && "Tags and performers", settings.moveCounts && "ratings and counts"].filter(Boolean).join(", ")} are merged into the one kept` : "Nothing is merged").replace(/^ratings/, "Ratings"),
           settings.markCuts ? "cuts can be marked" : "cuts aren't marked"].join(" · "),
       },
-        h(Row, { bare: true, name: "Merge tags, performers and studio", sub: "The one kept gets the copy's tags and performers as well as its own, and its studio if it has none." }, h(Switch, { id: "dupes-tags", label: "Merge tags, performers and studio", on: settings.moveTags, onChange: set("moveTags") })),
-        h(Row, { bare: true, name: "Merge rating, O-count and play count", sub: "The one kept keeps its own rating, or gets the copy's if it has none, as Stash's merge does; O-counts and play counts are added together." }, h(Switch, { id: "dupes-counts", label: "Merge rating, O-count and play count", on: settings.moveCounts, onChange: set("moveCounts") })),
-        h(Row, { bare: true, name: "Mark where cuts start", sub: "Cut groups get a button that adds a marker to the full scene where the shorter part starts. Off: cuts are only shown." }, h(Switch, { id: "dupes-mark-cuts", label: "Mark where cuts start", on: settings.markCuts, onChange: set("markCuts") }))),
+        h(Row, { state: "info", name: "Merge tags, performers and studio", sub: "The one kept gets the copy's tags and performers as well as its own, and its studio if it has none." }, h(Switch, { id: "dupes-tags", label: "Merge tags, performers and studio", on: settings.moveTags, onChange: set("moveTags") })),
+        h(Row, { state: "info", name: "Merge rating, O-count and play count", sub: "The one kept keeps its own rating, or gets the copy's if it has none, as Stash's merge does; O-counts and play counts are added together." }, h(Switch, { id: "dupes-counts", label: "Merge rating, O-count and play count", on: settings.moveCounts, onChange: set("moveCounts") })),
+        h(Row, { state: "info", name: "Mark where cuts start", sub: "Cut groups get a button that adds a marker to the full scene where the shorter part starts. Off: cuts are only shown." }, h(Switch, { id: "dupes-mark-cuts", label: "Mark where cuts start", on: settings.markCuts, onChange: set("markCuts") }))),
 
       h("div", { className: "dupes-groups-head mt-4" },
         h("h5", { className: "mb-0" }, "Groups", h(Help, { docs: PAGE_DOCS, about: "groups" })),
@@ -186,7 +183,7 @@
         copies > 0 && h(Button, { variant: "danger", size: "sm", className: "ml-auto", onClick: () => setConfirm(true) }, `Remove all ${copies} copies…`)),
 
       state.loading && h(Waiting, { since: state.since }),
-      state.error && h(BsCard, { className: "dupr-card" }, h(Row, { bare: true, name: "StashNet couldn't answer", sub: state.error })),
+      state.error && h(BsCard, { className: "dupr-card" }, h(Row, { state: "warn", name: "StashNet couldn't answer", sub: state.error })),
       !state.groups && !state.loading && !state.error && h("p", { className: "text-muted mt-3" }, "Press Run to look for duplicates."),
       state.groups && !groups.length && h("p", { className: "text-muted mt-3" }, "Nothing left to review."),
       removing && h("div", { className: "py-2 text-muted" }, `Removing… ${removing}`),
