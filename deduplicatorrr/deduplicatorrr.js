@@ -435,7 +435,7 @@
       }
     }
     return h(Button, {
-      size: "sm", variant,  // an action, as Stash's task buttons; danger for one that replaces something
+      size: "sm", variant: variant,  // an action, as Stash's task buttons; danger for one that replaces something
       disabled: disabled || state === "Queued" || state === "Running",
       title,
       onClick: () => follow(run),
