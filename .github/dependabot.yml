@@ -1,0 +1,13 @@
+# Keeps the GitHub Actions in .github/workflows up to date: one PR a week with all of them.
+# (The plugin has no pinned Python or npm dependencies for Dependabot to update.)
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
