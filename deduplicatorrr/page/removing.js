@@ -26,6 +26,11 @@
     return input;
   }
 
+  // whether Stash's update would change the keep: each update also runs every plugin that reacts to edits, so one that
+  // changes nothing is left out
+  const changes = (keep, input) => Boolean(input.studio_id || input.rating100)
+    || (input.tag_ids || []).length > ids(keep.tags).length || (input.performer_ids || []).length > ids(keep.performers).length;
+
   // a cut that adds nothing, so it's offered as a copy: of a scene that already has a marker over part of the cut (the
   // scene has it, and the moment is marked), or of a clip (a clip can't have markers; all of the cut is in it).
   // A marker without an end runs MARKER_LENGTH seconds, as StashNet takes it.
@@ -59,8 +64,9 @@
       if (choice.deleteFile) await gql("mutation($i: [ID!]!) { deleteFiles(ids: $i) }", { i: ids(copy.files) });
       return;
     }
+    const input = moved(keep, copy, settings);
     const update = keep.type === "scene" ? "sceneUpdate(input: $i) { id }" : "imageUpdate(input: $i) { id }";
-    await gql(`mutation($i: ${keep.type === "scene" ? "SceneUpdateInput" : "ImageUpdateInput"}!) { ${update} }`, { i: moved(keep, copy, settings) });
+    if (changes(keep, input)) await gql(`mutation($i: ${keep.type === "scene" ? "SceneUpdateInput" : "ImageUpdateInput"}!) { ${update} }`, { i: input });
     const os = settings.moveCounts ? Math.min(copy.o_counter || 0, 50) : 0;
     if (os && keep.type === "scene") await gql("mutation($i: ID!, $n: [Timestamp!]) { sceneAddO(id: $i, times: $n) { count } }", { i: keep.id, n: Array(os).fill(new Date().toISOString()) });
     for (let n = 0; os && keep.type === "image" && n < os; n++) await gql("mutation($i: ID!) { imageIncrementO(id: $i) }", { i: keep.id });

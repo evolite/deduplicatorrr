@@ -718,6 +718,11 @@
     return input;
   }
 
+  // whether Stash's update would change the keep: each update also runs every plugin that reacts to edits, so one that
+  // changes nothing is left out
+  const changes = (keep, input) => Boolean(input.studio_id || input.rating100)
+    || (input.tag_ids || []).length > ids(keep.tags).length || (input.performer_ids || []).length > ids(keep.performers).length;
+
   // a cut that adds nothing, so it's offered as a copy: of a scene that already has a marker over part of the cut (the
   // scene has it, and the moment is marked), or of a clip (a clip can't have markers; all of the cut is in it).
   // A marker without an end runs MARKER_LENGTH seconds, as StashNet takes it.
@@ -751,8 +756,9 @@
       if (choice.deleteFile) await gql("mutation($i: [ID!]!) { deleteFiles(ids: $i) }", { i: ids(copy.files) });
       return;
     }
+    const input = moved(keep, copy, settings);
     const update = keep.type === "scene" ? "sceneUpdate(input: $i) { id }" : "imageUpdate(input: $i) { id }";
-    await gql(`mutation($i: ${keep.type === "scene" ? "SceneUpdateInput" : "ImageUpdateInput"}!) { ${update} }`, { i: moved(keep, copy, settings) });
+    if (changes(keep, input)) await gql(`mutation($i: ${keep.type === "scene" ? "SceneUpdateInput" : "ImageUpdateInput"}!) { ${update} }`, { i: input });
     const os = settings.moveCounts ? Math.min(copy.o_counter || 0, 50) : 0;
     if (os && keep.type === "scene") await gql("mutation($i: ID!, $n: [Timestamp!]) { sceneAddO(id: $i, times: $n) { count } }", { i: keep.id, n: Array(os).fill(new Date().toISOString()) });
     for (let n = 0; os && keep.type === "image" && n < os; n++) await gql("mutation($i: ID!) { imageIncrementO(id: $i) }", { i: keep.id });
@@ -1122,19 +1128,20 @@
     async function removeAll(choice) {
       setConfirm(false);
       const todo = groups.filter((g) => g.keep && g.copies.length);
+      const total = todo.reduce((n, g) => n + g.copies.length, 0);
       let removed = 0;
       const skipped = [], finished = new Set(done);
       for (const g of todo) {
-        setRemoving(`${removed} of ${copies} removed`);
         let left = 0;
-        for (const c of g.copies) {
+        for (const c of g.copies) {  // counted by copy: one group can hold them all
+          setRemoving(`${removed + skipped.length} of ${total} done`);
           try {
             await removeCopy(g.keep, c, settings, choice); removed += 1;
           } catch (e) { left += 1; skipped.push(`${view(state.items[key(c)])?.title || key(c)}: ${e.message}`); }
         }
         if (!left && !g.cuts.length && !g.markers.length) finished.add(groupKey(g));
+        setDone(new Set(finished));  // a finished group goes from the list right away
       }
-      setDone(finished);
       setRemoving(null);
       if (removed) toast.success(`Removed ${removed} ${removed === 1 ? "copy" : "copies"}`);
       if (skipped.length) toast.error(`${skipped.length} not removed. ${skipped.slice(0, 3).join(" · ")}${skipped.length > 3 ? " …" : ""}`);
@@ -1189,7 +1196,7 @@
       state.error && h(Card, null, h(Row, { state: "warn", name: "StashNet couldn't answer", sub: state.error })),
       !state.groups && !state.loading && !state.error && h(Card, null, h(Row, { state: "info", name: "Press Run to look for duplicates." })),
       state.groups && !groups.length && h(Card, null, h(Row, { state: "ok", name: "Nothing left to review." })),
-      removing && h(Card, null, h(Row, { busy: true, name: `Removing… ${removing}` })),
+      removing && h(Card, null, h(Row, { busy: true, name: `Removing… ${removing}`, sub: "Keep this page open: closing or refreshing it stops after the current copy." })),
       groups.map((g) => h(Group, { key: groupKey(g), index: groupKey(g), group: g, items: state.items, settings, onDone: finish, onApart: markApart })),
 
       h(RemoveDialog, { show: confirm, count: copies, busy: Boolean(removing),

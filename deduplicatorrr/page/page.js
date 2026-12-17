@@ -120,19 +120,20 @@
     async function removeAll(choice) {
       setConfirm(false);
       const todo = groups.filter((g) => g.keep && g.copies.length);
+      const total = todo.reduce((n, g) => n + g.copies.length, 0);
       let removed = 0;
       const skipped = [], finished = new Set(done);
       for (const g of todo) {
-        setRemoving(`${removed} of ${copies} removed`);
         let left = 0;
-        for (const c of g.copies) {
+        for (const c of g.copies) {  // counted by copy: one group can hold them all
+          setRemoving(`${removed + skipped.length} of ${total} done`);
           try {
             await removeCopy(g.keep, c, settings, choice); removed += 1;
           } catch (e) { left += 1; skipped.push(`${view(state.items[key(c)])?.title || key(c)}: ${e.message}`); }
         }
         if (!left && !g.cuts.length && !g.markers.length) finished.add(groupKey(g));
+        setDone(new Set(finished));  // a finished group goes from the list right away
       }
-      setDone(finished);
       setRemoving(null);
       if (removed) toast.success(`Removed ${removed} ${removed === 1 ? "copy" : "copies"}`);
       if (skipped.length) toast.error(`${skipped.length} not removed. ${skipped.slice(0, 3).join(" · ")}${skipped.length > 3 ? " …" : ""}`);
@@ -187,7 +188,7 @@
       state.error && h(Card, null, h(Row, { state: "warn", name: "StashNet couldn't answer", sub: state.error })),
       !state.groups && !state.loading && !state.error && h(Card, null, h(Row, { state: "info", name: "Press Run to look for duplicates." })),
       state.groups && !groups.length && h(Card, null, h(Row, { state: "ok", name: "Nothing left to review." })),
-      removing && h(Card, null, h(Row, { busy: true, name: `Removing… ${removing}` })),
+      removing && h(Card, null, h(Row, { busy: true, name: `Removing… ${removing}`, sub: "Keep this page open: closing or refreshing it stops after the current copy." })),
       groups.map((g) => h(Group, { key: groupKey(g), index: groupKey(g), group: g, items: state.items, settings, onDone: finish, onApart: markApart })),
 
       h(RemoveDialog, { show: confirm, count: copies, busy: Boolean(removing),
