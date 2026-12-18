@@ -23,6 +23,7 @@
 .dupr-value { text-align: right; font-variant-numeric: tabular-nums; }
 .dupr-actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
 .dupr-actions .btn, .dupr-segments .btn { white-space: nowrap; }
+.dupr-segments > .btn { flex: 0 0 auto; }  /* a choice keeps its own width: Bootstrap would stretch it across the row */
 /* OK and Info as Stash's icons, in the badge's place; a check being made takes the same box */
 .dupr-state { display: inline-flex; flex: 0 0 auto; justify-content: center; align-items: center; width: 1.25em;
   font-size: 1.15rem; line-height: 1; }
