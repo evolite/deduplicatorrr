@@ -40,10 +40,13 @@
 .dupr-feature-closed.dupr-open { border-color: var(--dupr-accent); background: var(--dupr-active); }
 .dupr-feature-name { font-weight: 600; flex: 0 0 auto; }
 .dupr-feature-choice { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* choices: buttons side by side, or Stash's switches side by side for several on/off ones */
+/* choices: buttons side by side for one of a few; several on/off ones are a dropdown with one switch per line */
 .dupr-segments { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.3rem; }
-.dupr-switches { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.25rem 1rem; }
-.dupr-switches .custom-switch { white-space: nowrap; }
+.dupr-toggles .dropdown-menu { min-width: 12rem; padding: 0.25rem 0; }
+.dupr-toggles .dropdown-header { padding: 0.4rem 0.9rem 0.15rem; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; }
+.dupr-toggle { display: block; padding: 0.25rem 0.9rem; }
+.dupr-toggle:hover { background: var(--dupr-hover); }
+.dupr-toggle .custom-switch { white-space: nowrap; }
 /* Stash's task queue */
 .dupr-progress { height: 4px; margin: 0.3rem 0; }
 .dupr-tasks-link { padding: 0.4rem 0; }
@@ -67,9 +70,6 @@
 .dupes-group-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding: 0.75rem 0; }
 
 /* Look in: Clips and Pictures under "Images", Scenes and Markers under "Scenes" */
-.dupes-kinds { display: flex; flex-wrap: wrap; gap: 1rem; justify-content: flex-end; }
-.dupes-kind-part { display: flex; flex-direction: column; align-items: flex-start; gap: 0.25rem; }
-.dupes-kind-label { text-transform: uppercase; letter-spacing: 0.04em; font-size: 0.7rem; }
 .dupes-files { padding-left: 1.25rem; overflow-wrap: anywhere; }
 .dupes-chips { display: flex; flex-wrap: wrap; gap: 0.25rem; margin: 0.35rem 0 0.15rem; }
 .dupes-chip {

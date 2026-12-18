@@ -21,7 +21,7 @@
   // Stash's own react-bootstrap (v1) for buttons, badges, cards, inputs and switches, so they look and behave like
   // Stash's; only the fold boxes are the page's own
   const BS = api.libraries.Bootstrap;
-  const { Button, ButtonGroup, Card: BsCard, Form, Modal, ProgressBar } = BS;
+  const { Button, ButtonGroup, Card: BsCard, Dropdown, Form, Modal, ProgressBar } = BS;
   // Stash's toasts for what a click did ("Added …", or what went wrong)
   const NO_TOAST = { success: () => {}, error: (e) => console.error(e) };
   const useToast = () => (api.hooks?.useToast ? api.hooks.useToast() : NO_TOAST);
@@ -302,19 +302,53 @@
     for (const [name, value] of Object.entries(vars)) if (value) el.style.setProperty(`--${prefix}-${name}`, value);
   }
 
-  // Buttons side by side for a setting's choices: one is on (radio), or with `multi` any of them (toggles).
+  // Only one of the kit's dropdowns is open at a time: opening one closes the one that was open. A click outside closes
+  // it too (Stash's own Dropdown does that), so every dropdown on a page closes the others.
+  let closeOpenMenu = null;
+  function useOneOpen() {
+    const [show, setShow] = React.useState(false);
+    const close = React.useCallback(() => setShow(false), []);
+    React.useEffect(() => () => { if (closeOpenMenu === close) closeOpenMenu = null; }, [close]);
+    const toggle = (next) => {
+      if (next && closeOpenMenu && closeOpenMenu !== close) closeOpenMenu();
+      if (next) closeOpenMenu = close;
+      else if (closeOpenMenu === close) closeOpenMenu = null;
+      setShow(next);
+    };
+    return [show, toggle];
+  }
+
+  // Several on/off choices: Stash's dropdown with one of Stash's switches per line (never two on a line), grouped
+  // under small headers by each option's `group`. The button says what's on, by each option's `text` (or name).
+  function Toggles({ label, options, isOn, onPick }) {
+    const [show, toggle] = useOneOpen();
+    const on = options.filter((option) => isOn(option.value));
+    const said = on.length === options.length && options.length > 2 ? "All" : on.length ? on.map((o) => o.text || o.name).join(", ") : "None";
+    let group;
+    const lines = [];
+    for (const option of options) {
+      if (option.group && option.group !== group) lines.push(h(Dropdown.Header, { key: `group-${option.group}` }, option.group));
+      group = option.group;
+      // the reason a choice is greyed out goes on its line: a disabled switch can't show a tooltip
+      lines.push(h("div", { key: String(option.value), className: "dupr-toggle", title: option.title },
+        h(Form.Check, {
+          type: "switch", id: `dupr-${label}-${option.value}`.replace(/\W+/g, "-"),
+          label: option.name, checked: isOn(option.value), disabled: option.disabled,
+          onChange: () => onPick(option.value),
+        })));
+    }
+    return h(Dropdown, { className: "dupr-toggles", show, onToggle: (next) => toggle(next) },
+      h(Dropdown.Toggle, { size: "sm", variant: "secondary", "aria-label": `${label}: ${said}` }, said),
+      // fixed, so a card that hides what overflows it doesn't cut the menu off
+      h(Dropdown.Menu, { alignRight: true, popperConfig: { strategy: "fixed" }, role: "group", "aria-label": label }, lines));
+  }
+
+  // Buttons side by side for a setting's choices: one is on (radio), or with `multi` any of them (Toggles).
   function Segments({ label, options, isOn, onPick, multi }) {
-    // several that can each be on or off: Stash's own switches, as on its Settings pages
-    if (multi) return h("div", { className: "dupr-switches", role: "group", "aria-label": label },
-      options.map((option) => h(Form.Check, {
-        key: String(option.value), type: "switch", id: `dupr-${label}-${option.value}`.replace(/\W+/g, "-"),
-        label: option.name, title: option.title, checked: isOn(option.value), disabled: option.disabled,
-        onChange: () => onPick(option.value),
-      })));
-    return h(ButtonGroup, { size: "sm", className: "dupr-segments", role: multi ? "group" : "radiogroup", "aria-label": label },
+    if (multi) return h(Toggles, { label, options, isOn, onPick });
+    return h(ButtonGroup, { size: "sm", className: "dupr-segments", role: "radiogroup", "aria-label": label },
       options.map((option) => h(Button, {
-        key: String(option.value), title: option.title,
-        ...(multi ? { "aria-pressed": isOn(option.value) } : { role: "radio", "aria-checked": isOn(option.value) }),
+        key: String(option.value), title: option.title, role: "radio", "aria-checked": isOn(option.value),
         disabled: option.disabled, variant: isOn(option.value) ? "primary" : "secondary",
         onClick: () => onPick(option.value),
       }, option.name)));
@@ -1162,17 +1196,15 @@
 
       h(Card, { title: "Compare", docs: PAGE_DOCS },
         h(Row, { state: "info", name: "Look in", sub: "Clips and Pictures are both Images in Stash: a clip is a video there, a picture a photo. A picture is only ever a copy of another picture. Markers are never removed: they only show where a video comes from." },
-          h("div", { className: "dupes-kinds" }, [KINDS.slice(0, 2), KINDS.slice(2)].map((part, n) => h("div", { key: n, className: "dupes-kind-part" },
-            h("span", { className: "small text-muted dupes-kind-label" }, n === 0 ? "Images" : "Scenes"),
-            // the kit's switches, Stash's own as on its Settings pages
-            h(Segments, { label: n === 0 ? "Images" : "Scenes", multi: true,
-              options: part.map(([type, label]) => ({
-                value: type, disabled: !indexed?.includes(typeOfKind(type)),
-                title: indexed && !indexed.includes(typeOfKind(type)) ? "Not in StashNet's index: add it under Features on the StashNet page (Visual search → Index)" : KIND_HINTS[type],
-                name: h(React.Fragment, null, icon({ clip: SOLID.faFilm, picture: SOLID.faImage, scene: SOLID.faVideo, marker: SOLID.faLocationDot || SOLID.faMapMarkerAlt }[type], { className: "mr-1" }), label),
-              })),
-              isOn: (type) => !!scope?.includes(type),
-              onPick: (type) => scope && setScope(scope.includes(type) ? scope.filter((t) => t !== type) : [...scope, type]) }))))),
+          // the kit's dropdown: one switch per line, under Images and Scenes
+          h(Segments, { label: "Look in", multi: true,
+            options: KINDS.map(([type, label], n) => ({
+              value: type, text: label, group: n < 2 ? "Images" : "Scenes", disabled: !indexed?.includes(typeOfKind(type)),
+              title: indexed && !indexed.includes(typeOfKind(type)) ? "Not in StashNet's index: add it under Features on the StashNet page (Visual search → Index)" : KIND_HINTS[type],
+              name: h(React.Fragment, null, icon({ clip: SOLID.faFilm, picture: SOLID.faImage, scene: SOLID.faVideo, marker: SOLID.faLocationDot || SOLID.faMapMarkerAlt }[type], { className: "mr-1" }), label),
+            })),
+            isOn: (type) => !!scope?.includes(type),
+            onPick: (type) => scope && setScope(scope.includes(type) ? scope.filter((t) => t !== type) : [...scope, type]) })),
         h(Row, { state: !state.groups || stale ? "run" : "ok", name: state.groups ? (stale ? (indexChanged ? "StashNet's index has changed" : "Look in has changed") : "Looked for duplicates") : "Look for duplicates",
           sub: state.groups ? (stale ? "Run again to see what's there now." : "Run again after StashNet has indexed what's new.")
             : "Asks StashNet which videos and pictures are the same." },

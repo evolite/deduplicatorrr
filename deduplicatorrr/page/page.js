@@ -149,17 +149,15 @@
 
       h(Card, { title: "Compare", docs: PAGE_DOCS },
         h(Row, { state: "info", name: "Look in", sub: "Clips and Pictures are both Images in Stash: a clip is a video there, a picture a photo. A picture is only ever a copy of another picture. Markers are never removed: they only show where a video comes from." },
-          h("div", { className: "dupes-kinds" }, [KINDS.slice(0, 2), KINDS.slice(2)].map((part, n) => h("div", { key: n, className: "dupes-kind-part" },
-            h("span", { className: "small text-muted dupes-kind-label" }, n === 0 ? "Images" : "Scenes"),
-            // the kit's switches, Stash's own as on its Settings pages
-            h(Segments, { label: n === 0 ? "Images" : "Scenes", multi: true,
-              options: part.map(([type, label]) => ({
-                value: type, disabled: !indexed?.includes(typeOfKind(type)),
-                title: indexed && !indexed.includes(typeOfKind(type)) ? "Not in StashNet's index: add it under Features on the StashNet page (Visual search → Index)" : KIND_HINTS[type],
-                name: h(React.Fragment, null, icon({ clip: SOLID.faFilm, picture: SOLID.faImage, scene: SOLID.faVideo, marker: SOLID.faLocationDot || SOLID.faMapMarkerAlt }[type], { className: "mr-1" }), label),
-              })),
-              isOn: (type) => !!scope?.includes(type),
-              onPick: (type) => scope && setScope(scope.includes(type) ? scope.filter((t) => t !== type) : [...scope, type]) }))))),
+          // the kit's dropdown: one switch per line, under Images and Scenes
+          h(Segments, { label: "Look in", multi: true,
+            options: KINDS.map(([type, label], n) => ({
+              value: type, text: label, group: n < 2 ? "Images" : "Scenes", disabled: !indexed?.includes(typeOfKind(type)),
+              title: indexed && !indexed.includes(typeOfKind(type)) ? "Not in StashNet's index: add it under Features on the StashNet page (Visual search → Index)" : KIND_HINTS[type],
+              name: h(React.Fragment, null, icon({ clip: SOLID.faFilm, picture: SOLID.faImage, scene: SOLID.faVideo, marker: SOLID.faLocationDot || SOLID.faMapMarkerAlt }[type], { className: "mr-1" }), label),
+            })),
+            isOn: (type) => !!scope?.includes(type),
+            onPick: (type) => scope && setScope(scope.includes(type) ? scope.filter((t) => t !== type) : [...scope, type]) })),
         h(Row, { state: !state.groups || stale ? "run" : "ok", name: state.groups ? (stale ? (indexChanged ? "StashNet's index has changed" : "Look in has changed") : "Looked for duplicates") : "Look for duplicates",
           sub: state.groups ? (stale ? "Run again to see what's there now." : "Run again after StashNet has indexed what's new.")
             : "Asks StashNet which videos and pictures are the same." },
