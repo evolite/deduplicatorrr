@@ -1210,8 +1210,6 @@
           }));
         }))),
 
-      h(StashTasks, { onFinished: tasksEnded, docs: PAGE_DOCS }),
-
       h(Fold, {
         name: "When an item is removed", badge: h("span", { className: "dupr-state" }, icon(SOLID.faGear || SOLID.faCog)),
         summary: [
@@ -1237,6 +1235,7 @@
       state.groups && !groups.length && h(Card, null, h(Row, { state: "ok", name: "Nothing left to review." })),
       removing && h(Card, null, h(Row, { busy: true, name: `Removing… ${removing}`, sub: "Keep this page open: closing or refreshing it stops after the current copy." })),
       groups.map((g) => h(Group, { key: groupKey(g), index: groupKey(g), group: g, items: state.items, settings, onDone: finish, onApart: markApart })),
+      h(StashTasks, { onFinished: tasksEnded, docs: PAGE_DOCS }),
 
       h(RemoveDialog, { show: confirm, count: copies, busy: Boolean(removing),
         merged: [`${copies} copies in ${groups.filter((g) => g.copies.length).length} groups.`, mergedLine(settings, true),
