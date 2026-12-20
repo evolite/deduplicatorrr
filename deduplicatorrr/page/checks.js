@@ -1,6 +1,6 @@
   // ---- StashNet's answer, checked: only well-formed items of the types asked for are kept
-  const TYPES = ["image", "scene", "marker"];
-  const ref = (r) => (r && TYPES.includes(r.type) && /^\d+$/.test(String(r.id)) ? { type: r.type, id: String(r.id) } : null);
+  const TYPES = new Set(["image", "scene", "marker"]);
+  const ref = (r) => (r && TYPES.has(r.type) && /^\d+$/.test(String(r.id)) ? { type: r.type, id: String(r.id) } : null);
   function cleanGroups(answer, scope) {
     if (!answer || !Array.isArray(answer.groups)) throw new Error("StashNet's answer has no groups");
     const inScope = (r) => r && scope.includes(r.type);
@@ -9,7 +9,7 @@
       copies: (g.copies || []).map((c) => ref(c) && { ...ref(c), ...(c.mirrored === true ? { mirrored: true } : {}) }).filter(inScope),
       cuts: (g.cuts || []).map((c) => (ref(c) && Number.isFinite(c.at) && c.at >= 0
         ? { ...ref(c), at: c.at, ...(c.mirrored === true ? { mirrored: true } : {}) } : null)).filter(inScope),
-      markers: (g.markers || []).map(ref).filter((r) => r && r.type === "marker"),
+      markers: (g.markers || []).map(ref).filter((r) => r?.type === "marker"),
     })).filter(hasDuplicates);
   }
   // a group worth showing: a keep with anything else, or markers only (two or more of the same moment)
@@ -49,27 +49,36 @@
   // What a copy's tile says about how it differs from the one kept: from StashNet's mirrored flag and the files' own
   // fields, nothing fetched. Each is [label, tooltip, className].
   const extension = (item) => (fileOf(item)?.path || "").split(".").pop().toLowerCase();
+  const apartBy = (a, b, share) => Boolean(a && b) && Math.abs(a - b) > share * Math.max(a, b);
+  // resized, or the same size of picture saved at another quality
+  function qualityChip(a, b, video) {
+    if (a.width && b.width && (a.width !== b.width || a.height !== b.height)) return ["Resized", `${b.width}×${b.height} against ${a.width}×${a.height}`];
+    if (!(video ? apartBy(a.bit_rate, b.bit_rate, 0.1) : apartBy(a.size, b.size, 0.05))) return null;
+    return [video ? "Re-encoded" : "Re-saved", "The same size of picture, saved at another quality"];
+  }
+  function formatChip(keep, copy) {
+    const from = extension(keep), to = extension(copy);
+    return from && to && from !== to ? ["Other format", `.${to} against .${from}`] : null;
+  }
+  function lengthChip(keep, copy) {
+    const gap = Math.round((lengthOf(copy) || 0) - (lengthOf(keep) || 0));
+    return gap ? [`${gap < 0 ? "Shorter" : "Longer"} by ${clock(Math.abs(gap))}`, "A few seconds more or less at the start or end"] : null;
+  }
+  function phashChip(keep, copy) {
+    const agrees = stashAgrees(keep, copy);
+    if (agrees == null) return null;
+    return agrees ? ["Stash's phash agrees", "Stash's own perceptual hash of the two files is nearly the same", "text-success"]
+      : ["Stash's phash differs", "Stash's own perceptual hash of the two files differs. That's common for real copies too: Stash hashes frames spread over the whole video, so a copy a few seconds shorter, or a mirrored one, hashes differently"];
+  }
   function chipsOf(keep, copy, mirrored, whole) {
     const a = fileOf(keep), b = fileOf(copy);
     if (!a || !b) return [];
-    const chips = [];
-    if (mirrored) chips.push(["Mirrored", "The picture is flipped left to right"]);
-    const resized = a.width && b.width && (a.width !== b.width || a.height !== b.height);
-    if (resized) chips.push(["Resized", `${b.width}×${b.height} against ${a.width}×${a.height}`]);
-    else if (isVideo(copy) ? a.bit_rate && b.bit_rate && Math.abs(a.bit_rate - b.bit_rate) > 0.1 * Math.max(a.bit_rate, b.bit_rate)
-      : a.size && b.size && Math.abs(a.size - b.size) > 0.05 * Math.max(a.size, b.size)) {
-      chips.push([isVideo(copy) ? "Re-encoded" : "Re-saved", "The same size of picture, saved at another quality"]);
-    }
-    if (extension(keep) && extension(copy) && extension(keep) !== extension(copy)) {
-      chips.push(["Other format", `.${extension(copy)} against .${extension(keep)}`]);
-    }
-    const gap = whole && isVideo(copy) ? Math.round((lengthOf(copy) || 0) - (lengthOf(keep) || 0)) : 0;
-    if (gap) chips.push([`${gap < 0 ? "Shorter" : "Longer"} by ${clock(Math.abs(gap))}`, "A few seconds more or less at the start or end"]);
-    const agrees = whole ? stashAgrees(keep, copy) : null;  // a phash is of a whole video: a cut never matches
-    if (agrees != null) {
-      chips.push(agrees ? ["Stash's phash agrees", "Stash's own perceptual hash of the two files is nearly the same", "text-success"]
-        : ["Stash's phash differs", "Stash's own perceptual hash of the two files differs. That's common for real copies too: Stash hashes frames spread over the whole video, so a copy a few seconds shorter, or a mirrored one, hashes differently"]);
-    }
-    return chips;
+    return [
+      mirrored ? ["Mirrored", "The picture is flipped left to right"] : null,
+      qualityChip(a, b, isVideo(copy)),
+      formatChip(keep, copy),
+      whole && isVideo(copy) ? lengthChip(keep, copy) : null,
+      whole ? phashChip(keep, copy) : null,  // a phash is of a whole video: a cut never matches
+    ].filter(Boolean);
   }
 

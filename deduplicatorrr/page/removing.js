@@ -14,6 +14,8 @@
 
   const ids = (list) => (list || []).map((x) => x.id);
   const union = (...lists) => [...new Set(lists.flat())];
+  // one after the other, never at once; the answers in order
+  const inTurn = (list, work) => list.reduce(async (done, item) => [...await done, await work(item)], Promise.resolve([]));
   // what moves from the copy to the keep, as Stash's update input
   function moved(keep, copy, settings) {
     const input = { id: keep.id };
@@ -42,7 +44,7 @@
     if (!whole || !cut) return "it's no longer in Stash";
     if (!isVideo(whole) || !isVideo(cut)) return "one of them isn't a video";
     const length = lengthOf(cut), all = lengthOf(whole);
-    if (!length || !all || length >= all || !(at >= 0) || at + length > all + 2) return "the shorter one doesn't fit inside it";
+    if (!length || !all || length >= all || !Number.isFinite(at) || at < 0 || at + length > all + 2) return "the shorter one doesn't fit inside it";
     return null;
   }
   function markedCut(keep, cut, at) {
@@ -50,26 +52,42 @@
       || (keep.type === "scene" && !markerIn(keep, at, lengthOf(cut)) ? "the scene has no marker over it" : null);
   }
 
+  // why this copy mustn't be removed, as Stash has both now; null when it may be
+  function whyNot(keep, copy, copyRef) {
+    if (copyRef.marked) return markedCut(keep, copy, copyRef.at);
+    if (copyRef.holds) return fitsInside(copy, keep, copyRef.at);
+    return sameItem(keep, copy);
+  }
+  // Stash's own merge: the copy's file becomes an extra file of the keep, so a Scan doesn't bring it back
+  async function mergeScene(keep, copy, settings, choice) {
+    await gql("mutation($i: SceneMergeInput!) { sceneMerge(input: $i) { id } }", { i: {
+      source: [copy.id], destination: keep.id, values: moved(keep, copy, settings),
+      play_history: settings.moveCounts, o_history: settings.moveCounts } });
+    if (choice.deleteFile) await gql("mutation($i: [ID!]!) { deleteFiles(ids: $i) }", { i: ids(copy.files) });
+  }
+  // the copy's O's, added to the keep (50 at most)
+  async function moveOs(keep, copy, settings) {
+    const os = settings.moveCounts ? Math.min(copy.o_counter || 0, 50) : 0;
+    if (!os) return;
+    if (keep.type === "scene") {
+      const now = new Date().toISOString();
+      await gql("mutation($i: ID!, $n: [Timestamp!]) { sceneAddO(id: $i, times: $n) { count } }", { i: keep.id, n: Array.from({ length: os }, () => now) });
+    } else if (keep.type === "image") {
+      await inTurn(Array.from({ length: os }), () => gql("mutation($i: ID!) { imageIncrementO(id: $i) }", { i: keep.id }));
+    }
+  }
+
   async function removeCopy(keepRef, copyRef, settings, choice = REMOVE_CHOICE) {
     const now = await details([keepRef, copyRef]);
     const keep = now[key(keepRef)], copy = now[key(copyRef)];
-    const wrong = copyRef.marked ? markedCut(keep, copy, copyRef.at)
-      : copyRef.holds ? fitsInside(copy, keep, copyRef.at) : sameItem(keep, copy);
+    const wrong = whyNot(keep, copy, copyRef);
     if (wrong) throw new Error(`Not removed: ${wrong}`);
-    if (keep.type === "scene" && copy.type === "scene" && !copyRef.marked && !copyRef.holds) {
-      // Stash's own merge: the copy's file becomes an extra file of the keep, so a Scan doesn't bring it back
-      await gql("mutation($i: SceneMergeInput!) { sceneMerge(input: $i) { id } }", { i: {
-        source: [copy.id], destination: keep.id, values: moved(keep, copy, settings),
-        play_history: settings.moveCounts, o_history: settings.moveCounts } });
-      if (choice.deleteFile) await gql("mutation($i: [ID!]!) { deleteFiles(ids: $i) }", { i: ids(copy.files) });
-      return;
-    }
+    if (keep.type === "scene" && copy.type === "scene" && !copyRef.marked && !copyRef.holds) return mergeScene(keep, copy, settings, choice);
     const input = moved(keep, copy, settings);
     const update = keep.type === "scene" ? "sceneUpdate(input: $i) { id }" : "imageUpdate(input: $i) { id }";
-    if (changes(keep, input)) await gql(`mutation($i: ${keep.type === "scene" ? "SceneUpdateInput" : "ImageUpdateInput"}!) { ${update} }`, { i: input });
-    const os = settings.moveCounts ? Math.min(copy.o_counter || 0, 50) : 0;
-    if (os && keep.type === "scene") await gql("mutation($i: ID!, $n: [Timestamp!]) { sceneAddO(id: $i, times: $n) { count } }", { i: keep.id, n: Array(os).fill(new Date().toISOString()) });
-    for (let n = 0; os && keep.type === "image" && n < os; n++) await gql("mutation($i: ID!) { imageIncrementO(id: $i) }", { i: keep.id });
+    const updateType = keep.type === "scene" ? "SceneUpdateInput" : "ImageUpdateInput";
+    if (changes(keep, input)) await gql(`mutation($i: ${updateType}!) { ${update} }`, { i: input });
+    await moveOs(keep, copy, settings);
     const destroy = copy.type === "scene" ? ["sceneDestroy", "SceneDestroyInput"] : ["imageDestroy", "ImageDestroyInput"];
     await gql(`mutation($i: ${destroy[1]}!) { ${destroy[0]}(input: $i) }`, { i: { id: copy.id, delete_file: choice.deleteFile, delete_generated: choice.deleteGenerated } });
   }

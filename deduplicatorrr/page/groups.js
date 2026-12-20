@@ -8,11 +8,12 @@
   async function save(changes) {
     const data = await gql(`{ configuration { plugins(include: ["${PLUGIN}"]) } }`);
     await gql("mutation($p: ID!, $i: Map!) { configurePlugin(plugin_id: $p, input: $i) }",
-      { p: PLUGIN, i: { ...(data.configuration.plugins?.[PLUGIN] || {}), ...changes } });
+      { p: PLUGIN, i: { ...data.configuration.plugins?.[PLUGIN], ...changes } });
   }
   // how many duplicates a group holds: its copies, cuts and markers
   const duplicates = (g) => g.copies.length + g.cuts.length + g.markers.length;
-  const pair = (a, b) => [key(a), key(b)].sort().join("|");
+  const byCode = (x, y) => (x < y ? -1 : 1);  // the order remembered pairs are stored in
+  const pair = (a, b) => [key(a), key(b)].sort(byCode).join("|");
   const groupKey = (g) => (g.keep ? key(g.keep) : key(g.markers[0]));
   function withoutApart(groups, apart) {
     return groups.map((g) => g.keep ? { ...g,
@@ -27,7 +28,11 @@
     const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = String(s % 60).padStart(2, "0");
     return hh ? `${hh}:${String(mm).padStart(2, "0")}:${ss}` : `${mm}:${ss}`;
   };
-  const bytes = (n) => (n == null ? "" : n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${Math.round(n / 1e6)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
+  function bytes(n) {
+    if (n == null) return "";
+    if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`;
+    return n >= 1e6 ? `${Math.round(n / 1e6)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
+  }
   const rate = (n) => (n ? `${(n / 1e6).toFixed(1)} Mb/s` : "");
   const base = (p) => (p || "").split("/").pop();
   const folder = (p) => (p || "").split("/").slice(0, -1).join("/");
@@ -37,7 +42,10 @@
   const KIND_HINTS = { clip: "Videos that Stash lists under Images.",
     picture: "Photos and other still pictures under Stash's Images. A picture is only ever a copy of another picture.",
     scene: "Stash's scenes.", marker: "Stash's scene markers. Never removed: they only show where a video comes from." };
-  const kindOf = (item) => (item?.type === "image" ? (fileOf(item)?.__typename === "ImageFile" ? "picture" : "clip") : item?.type);
+  function kindOf(item) {
+    if (item?.type !== "image") return item?.type;
+    return fileOf(item)?.__typename === "ImageFile" ? "picture" : "clip";
+  }
   const typeOfKind = (kind) => (kind === "clip" || kind === "picture" ? "image" : kind);
   const typesOf = (kinds) => [...new Set(kinds.map(typeOfKind))];
 
@@ -89,7 +97,7 @@
   // Stash's own Delete dialog, for removing copies: its markup, its wording and its two choices
   function RemoveDialog({ show, count, files, merged, busy, onHide, onRemove }) {
     const [choice, setChoice] = React.useState(REMOVE_CHOICE);
-    React.useEffect(() => { if (show) removeDefaults().then(setChoice); }, [show]);  // fresh each time it opens
+    React.useEffect(() => { if (show) void removeDefaults().then(setChoice); }, [show]);  // fresh each time it opens
     const flip = (name) => setChoice((c) => ({ ...c, [name]: !c[name] }));
     const one = count === 1;
     return h(Modal, { className: "ModalComponent", keyboard: false, show, onHide },
@@ -111,9 +119,12 @@
           h(Button, { variant: "secondary", disabled: busy, onClick: onHide }, "Cancel"),
           h(Button, { variant: "danger", className: "ml-2", disabled: busy, onClick: () => onRemove(choice) }, "Remove"))));
   }
-  const mergedLine = (settings, each) => (settings.moveTags || settings.moveCounts)
-    ? `Their ${[settings.moveTags && "tags, performers and studio", settings.moveCounts && "ratings and counts"].filter(Boolean).join(", ")} are merged into the one kept${each ? " in each group" : ""} first.`
-    : null;
+  function mergedLine(settings, each) {
+    const what = [settings.moveTags && "tags, performers and studio", settings.moveCounts && "ratings and counts"].filter(Boolean).join(", ");
+    if (!what) return null;
+    const where = each ? " in each group" : "";
+    return `Their ${what} are merged into the one kept${where} first.`;
+  }
   const filesOf = (item) => (item?.files || item?.visual_files || []).map((f) => f.path).filter(Boolean);
 
   // one item of a group: its role, picture, facts; the keep is chosen here
@@ -129,7 +140,7 @@
           marked && ` · from ${clock(at)} in the keep${marked === "marked" ? ", already marked" : ", all of it"}`,
           holds && ` · has all of the one kept, from ${clock(at)}`),
         chips?.length > 0 && h("div", { className: "dupes-chips" }, chips.map(([label, tip, className]) =>
-          h("span", { key: label, className: `dupes-chip small${className ? ` ${className}` : ""}`, title: tip }, label))),
+          h("span", { key: label, className: ["dupes-chip small", className].filter(Boolean).join(" "), title: tip }, label))),
         h("dl", { className: "dupes-facts" }, v.facts.filter(([, value]) => value).map(([name, value]) => h(React.Fragment, { key: name },
           h("dt", { className: "text-muted" }, name),
           h("dd", { className: better?.[name] === false ? "text-muted" : "" }, value)))),
@@ -150,28 +161,36 @@
     };
   }
 
-  function Group({ group, items, index, settings, onDone, onApart }) {
-    const toast = useToast();
+  // what's removed and what stays a cut, for the keep chosen. Keeping a shorter part: the keep and its whole copies
+  // become copies that hold it, from where it starts; the other parts stay cuts
+  function rolesFor(group, keepKey) {
     const members = [group.keep, ...group.copies].filter(Boolean);
     const pieces = [...group.copies.filter((c) => c.marked), ...group.cuts];  // shorter parts of the keep, from `at`
+    const keepRef = [...members, ...group.cuts].find((m) => key(m) === keepKey);
+    if (!pieces.includes(keepRef)) return { keepRef, copies: members.filter((m) => key(m) !== keepKey), cuts: group.cuts };
+    const copies = members.filter((m) => !m.marked).map((m) => ({ type: m.type, id: m.id, holds: true, at: keepRef.at, mirrored: m.mirrored }));
+    return { keepRef, copies, cuts: pieces.filter((c) => key(c) !== keepKey) };
+  }
+  const counted = (n, one, many) => n > 0 && `${n} ${n === 1 ? one : many}`;
+  const theCopies = (n) => (n === 1 ? "the copy" : `${n} copies`);
+  // what the group holds, as the legend names it: a copy, else a cut, else only markers
+  function mainRole(copies, cuts) {
+    if (copies.length) return "copy";
+    return cuts.length ? "cut" : "marker";
+  }
+
+  function Group({ group, items, index, settings, onDone, onApart }) {
+    const toast = useToast();
     const [keepKey, setKeep] = React.useState(group.keep ? key(group.keep) : null);
     const keepItem = items[keepKey];
-    // keeping a shorter part: the keep and its whole copies become copies that hold it, from where it starts;
-    // the other parts stay cuts
-    const keepRef = [...members, ...group.cuts].find((m) => key(m) === keepKey);
-    const keptPart = pieces.includes(keepRef);
-    const copies = keptPart
-      ? members.filter((m) => !m.marked).map((m) => ({ type: m.type, id: m.id, holds: true, at: keepRef.at, mirrored: m.mirrored }))
-      : members.filter((m) => key(m) !== keepKey);
-    const cuts = keptPart ? pieces.filter((c) => key(c) !== keepKey) : group.cuts;
+    const { keepRef, copies, cuts } = rolesFor(group, keepKey);
     const flipped = (ref) => Boolean(ref.mirrored) !== Boolean(keepRef?.mirrored);  // StashNet's flag is against its keep
     const keepView = view(keepItem);
     const choose = (item) => setKeep(key(item));
     choose.group = index;
     const title = keepView?.title || "Markers that show the same moment";
-    const parts = [copies.length && `${copies.length} ${copies.length === 1 ? "copy" : "copies"}`,
-      group.cuts.length && `${group.cuts.length} ${group.cuts.length === 1 ? "cut" : "cuts"}`,
-      group.markers.length && `${group.markers.length} ${group.markers.length === 1 ? "marker" : "markers"}`].filter(Boolean);
+    const parts = [counted(copies.length, "copy", "copies"), counted(group.cuts.length, "cut", "cuts"),
+      counted(group.markers.length, "marker", "markers")].filter(Boolean);
     const [busy, setBusy] = React.useState(false);
     const keptAsFound = keepKey === (group.keep && key(group.keep));  // cut positions are into StashNet's keep
     const [asking, setAsking] = React.useState(false);
@@ -182,11 +201,10 @@
       finally { setBusy(false); }
     }
     const remove = (choice) => run(async () => {
-      for (const c of copies) await removeCopy(keepItem, c, settings, choice);
-    }, `Removed ${copies.length === 1 ? "the copy" : `${copies.length} copies`} of “${title}”`);
+      await inTurn(copies, (c) => removeCopy(keepItem, c, settings, choice));
+    }, `Removed ${theCopies(copies.length)} of “${title}”`);
     const mark = () => run(async () => {
-      const results = [];
-      for (const c of group.cuts) results.push(await markCut(group.keep, c, c.at));
+      const results = await inTurn(group.cuts, (c) => markCut(group.keep, c, c.at));
       return results.every((r) => r === "already marked") ? "Already marked" : null;
     }, `Marked where ${group.cuts.length === 1 ? "the cut starts" : "the cuts start"} in “${title}”`);
     const apart = () => run(() => onApart([...copies, ...cuts, ...group.markers].map((m) => pair(keepItem || group.markers[0], m))),
@@ -195,8 +213,7 @@
 
     return h(Fold, {
       name: title, summary: parts.join(" · "), remember: false,
-      // what the group holds, as the legend names it: a copy, else a cut, else only markers
-      badge: h(RoleBadge, { role: copies.length ? "copy" : group.cuts.length ? "cut" : "marker" }),
+      badge: h(RoleBadge, { role: mainRole(copies, group.cuts) }),
     },
       h("div", { className: "dupes-tiles" },
         keepItem && h(Tile, { item: keepItem, role: "keep", keep: true, onKeep: choose }),
@@ -215,7 +232,7 @@
         saved > 0 && h("span", { className: "small text-muted ml-auto" }, `Frees ${bytes(saved)}`)),
       h(RemoveDialog, { show: asking, count: copies.length, busy, merged: mergedLine(settings),
         files: copies.flatMap((c) => filesOf(items[key(c)])), onHide: () => setAsking(false),
-        onRemove: (choice) => { setAsking(false); remove(choice); } }));
+        onRemove: (choice) => { setAsking(false); void remove(choice); } }));
   }
 
 

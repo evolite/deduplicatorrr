@@ -43,7 +43,7 @@
         const saved = await loadSaved();
         setSettings((s) => ({ ...s, ...saved.options }));
         setApart(saved.apart);
-        const types = (Array.isArray(health.search?.types) ? health.search.types : TYPES).filter((t) => TYPES.includes(t));
+        const types = (Array.isArray(health.search?.types) ? health.search.types : [...TYPES]).filter((t) => TYPES.has(t));
         setIndexed(types);
         setScope(KINDS.map(([kind]) => kind).filter((kind) => types.includes(typeOfKind(kind))));
         setCanTask(StashNet.can(health, "find_duplicates"));
