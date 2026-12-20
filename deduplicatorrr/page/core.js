@@ -538,11 +538,11 @@
     return job.status === "READY" ? "Queued" : "Running";
   }
 
-  // A switch that saves one setting when it's clicked; greyed out while it saves.
-  function Switch({ id, label, on, onChange }) {
+  // A switch that saves one setting when it's clicked; greyed out while it saves, or when `disabled`.
+  function Switch({ id, label, on, disabled, onChange }) {
     const [busy, setBusy] = React.useState(false);
     return h(Form.Check, {
-      type: "switch", id, label: "", "aria-label": label, checked: on, disabled: busy,
+      type: "switch", id, label: "", "aria-label": label, checked: on, disabled: busy || disabled,
       onChange: async () => { setBusy(true); try { await onChange(!on); } finally { setBusy(false); } },
     });
   }

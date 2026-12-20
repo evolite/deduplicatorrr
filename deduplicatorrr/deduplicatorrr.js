@@ -539,11 +539,11 @@
     return job.status === "READY" ? "Queued" : "Running";
   }
 
-  // A switch that saves one setting when it's clicked; greyed out while it saves.
-  function Switch({ id, label, on, onChange }) {
+  // A switch that saves one setting when it's clicked; greyed out while it saves, or when `disabled`.
+  function Switch({ id, label, on, disabled, onChange }) {
     const [busy, setBusy] = React.useState(false);
     return h(Form.Check, {
-      type: "switch", id, label: "", "aria-label": label, checked: on, disabled: busy,
+      type: "switch", id, label: "", "aria-label": label, checked: on, disabled: busy || disabled,
       onChange: async () => { setBusy(true); try { await onChange(!on); } finally { setBusy(false); } },
     });
   }
@@ -859,8 +859,9 @@
   const TYPE_NAMES = { clip: "Clip", picture: "Picture", scene: "Scene", marker: "Marker" };
   // what Look in offers: Stash's images split into clips (videos) and pictures, as StashNet names them
   const KINDS = [["clip", "Clips"], ["picture", "Pictures"], ["scene", "Scenes"], ["marker", "Markers"]];
-  const KIND_HINTS = { clip: "Videos that Stash lists under Images", picture: "Photos and other still pictures under Stash's Images",
-    scene: "Stash's scenes", marker: "Stash's scene markers" };
+  const KIND_HINTS = { clip: "Videos that Stash lists under Images.",
+    picture: "Photos and other still pictures under Stash's Images. A picture is only ever a copy of another picture.",
+    scene: "Stash's scenes.", marker: "Stash's scene markers. Never removed: they only show where a video comes from." };
   const kindOf = (item) => (item?.type === "image" ? (fileOf(item)?.__typename === "ImageFile" ? "picture" : "clip") : item?.type);
   const typeOfKind = (kind) => (kind === "clip" || kind === "picture" ? "image" : kind);
   const typesOf = (kinds) => [...new Set(kinds.map(typeOfKind))];
@@ -1193,22 +1194,27 @@
         [["keep", groups.length], ["copy", copies], ["cut", cuts], ["marker", markers]].map(([role, n]) =>
           h(Row, { key: role, name: h(RoleBadge, { role }), sub: ROLES[role][2], value: state.groups ? n : "–" }))),
 
-      h(Card, { title: "Compare", docs: PAGE_DOCS },
-        h(Row, { state: "info", name: "Look in", sub: "Clips and Pictures are both Images in Stash: a clip is a video there, a picture a photo. A picture is only ever a copy of another picture. Markers are never removed: they only show where a video comes from." },
-          // the kit's dropdown: one switch per line, under Images and Scenes
-          h(Segments, { label: "Look in", multi: true,
-            options: KINDS.map(([type, label], n) => ({
-              value: type, text: label, group: n < 2 ? "Images" : "Scenes", disabled: !indexed?.includes(typeOfKind(type)),
-              title: indexed && !indexed.includes(typeOfKind(type)) ? "Not in StashNet's index: add it under Features on the StashNet page (Visual search → Index)" : KIND_HINTS[type],
-              name: h(React.Fragment, null, icon({ clip: SOLID.faFilm, picture: SOLID.faImage, scene: SOLID.faVideo, marker: SOLID.faLocationDot || SOLID.faMapMarkerAlt }[type], { className: "mr-1" }), label),
-            })),
-            isOn: (type) => !!scope?.includes(type),
-            onPick: (type) => scope && setScope(scope.includes(type) ? scope.filter((t) => t !== type) : [...scope, type]) })),
-        h(Row, { state: !state.groups || stale ? "run" : "ok", name: state.groups ? (stale ? (indexChanged ? "StashNet's index has changed" : "Look in has changed") : "Looked for duplicates") : "Look for duplicates",
-          sub: state.groups ? (stale ? "Run again to see what's there now." : "Run again after StashNet has indexed what's new.")
-            : "Asks StashNet which videos and pictures are the same." },
-          h(Button, { size: "sm", variant: "secondary", disabled: !scope || state.loading, onClick: run },
-            state.loading ? "Running…" : state.groups ? "Run again" : "Run"))),
+      h(Section, { title: "Compare", docs: PAGE_DOCS },
+        h(Fold, {
+          name: "Look in", badge: h("span", { className: "dupr-state" }, icon(SOLID.faMagnifyingGlass || SOLID.faSearch)),
+          summary: scope ? KINDS.filter(([type]) => scope.includes(type)).map(([, label]) => label).join(", ") || "Nothing" : "Checking…",
+        }, KINDS.map(([type, label]) => {
+          const missing = indexed && !indexed.includes(typeOfKind(type));
+          return h(Row, {
+            key: type, state: "info",
+            name: h(React.Fragment, null, icon({ clip: SOLID.faFilm, picture: SOLID.faImage, scene: SOLID.faVideo, marker: SOLID.faLocationDot || SOLID.faMapMarkerAlt }[type], { className: "mr-1" }), label),
+            sub: missing ? "Not in StashNet's index: add it under Features on the StashNet page (Visual search → Index)." : KIND_HINTS[type],
+          }, h(Switch, {
+            id: `dupes-look-${type}`, label, on: !!scope?.includes(type), disabled: !indexed?.includes(typeOfKind(type)),
+            onChange: () => scope && setScope(scope.includes(type) ? scope.filter((t) => t !== type) : [...scope, type]),
+          }));
+        })),
+        h(Card, null,
+          h(Row, { state: !state.groups || stale ? "run" : "ok", name: state.groups ? (stale ? (indexChanged ? "StashNet's index has changed" : "Look in has changed") : "Looked for duplicates") : "Look for duplicates",
+            sub: state.groups ? (stale ? "Run again to see what's there now." : "Run again after StashNet has indexed what's new.")
+              : "Asks StashNet which videos and pictures are the same." },
+            h(Button, { size: "sm", variant: "secondary", disabled: !scope || state.loading, onClick: run },
+              state.loading ? "Running…" : state.groups ? "Run again" : "Run")))),
 
       h(StashTasks, { onFinished: tasksEnded, docs: PAGE_DOCS }),
 

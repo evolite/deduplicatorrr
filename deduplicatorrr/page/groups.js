@@ -34,8 +34,9 @@
   const TYPE_NAMES = { clip: "Clip", picture: "Picture", scene: "Scene", marker: "Marker" };
   // what Look in offers: Stash's images split into clips (videos) and pictures, as StashNet names them
   const KINDS = [["clip", "Clips"], ["picture", "Pictures"], ["scene", "Scenes"], ["marker", "Markers"]];
-  const KIND_HINTS = { clip: "Videos that Stash lists under Images", picture: "Photos and other still pictures under Stash's Images",
-    scene: "Stash's scenes", marker: "Stash's scene markers" };
+  const KIND_HINTS = { clip: "Videos that Stash lists under Images.",
+    picture: "Photos and other still pictures under Stash's Images. A picture is only ever a copy of another picture.",
+    scene: "Stash's scenes.", marker: "Stash's scene markers. Never removed: they only show where a video comes from." };
   const kindOf = (item) => (item?.type === "image" ? (fileOf(item)?.__typename === "ImageFile" ? "picture" : "clip") : item?.type);
   const typeOfKind = (kind) => (kind === "clip" || kind === "picture" ? "image" : kind);
   const typesOf = (kinds) => [...new Set(kinds.map(typeOfKind))];
