@@ -161,13 +161,7 @@
             id: `dupes-look-${type}`, label, on: !!scope?.includes(type), disabled: !indexed?.includes(typeOfKind(type)),
             onChange: () => scope && setScope(scope.includes(type) ? scope.filter((t) => t !== type) : [...scope, type]),
           }));
-        })),
-        h(Card, null,
-          h(Row, { state: !state.groups || stale ? "run" : "ok", name: state.groups ? (stale ? (indexChanged ? "StashNet's index has changed" : "Look in has changed") : "Looked for duplicates") : "Look for duplicates",
-            sub: state.groups ? (stale ? "Run again to see what's there now." : "Run again after StashNet has indexed what's new.")
-              : "Asks StashNet which videos and pictures are the same." },
-            h(Button, { size: "sm", variant: "secondary", disabled: !scope || state.loading, onClick: run },
-              state.loading ? "Running…" : state.groups ? "Run again" : "Run")))),
+        }))),
 
       h(StashTasks, { onFinished: tasksEnded, docs: PAGE_DOCS }),
 
@@ -184,12 +178,15 @@
       h("div", { className: "dupes-groups-head mt-4" },
         h(Heading, { text: "Groups", docs: PAGE_DOCS, className: "mb-0" }),
         state.groups && h("span", { className: "text-muted" }, `${groups.length} to review`,
-          state.took != null && ` · found in ${state.took < 60 ? `${Math.max(1, Math.round(state.took))} s` : clock(state.took)}`),
-        copies > 0 && h(Button, { variant: "danger", size: "sm", className: "ml-auto", onClick: () => setConfirm(true) }, `Remove all ${copies} copies…`)),
+          stale ? ` · ${indexChanged ? "StashNet's index has changed" : "Look in has changed"}: run again`
+            : state.took != null && ` · found in ${state.took < 60 ? `${Math.max(1, Math.round(state.took))} s` : clock(state.took)}`),
+        h(Button, { size: "sm", variant: "secondary", className: "ml-auto", disabled: !scope || state.loading, onClick: run,
+          title: "Asks StashNet which videos and pictures are the same" },
+          state.loading ? "Running…" : state.groups ? "Run again" : "Run"),
+        copies > 0 && h(Button, { variant: "danger", size: "sm", onClick: () => setConfirm(true) }, `Remove all ${copies} copies…`)),
 
       state.loading && h(Waiting, { since: state.since }),
       state.error && h(Card, null, h(Row, { state: "warn", name: "StashNet couldn't answer", sub: state.error })),
-      !state.groups && !state.loading && !state.error && h(Card, null, h(Row, { state: "info", name: "Press Run to look for duplicates." })),
       state.groups && !groups.length && h(Card, null, h(Row, { state: "ok", name: "Nothing left to review." })),
       removing && h(Card, null, h(Row, { busy: true, name: `Removing… ${removing}`, sub: "Keep this page open: closing or refreshing it stops after the current copy." })),
       groups.map((g) => h(Group, { key: groupKey(g), index: groupKey(g), group: g, items: state.items, settings, onDone: finish, onApart: markApart })),
