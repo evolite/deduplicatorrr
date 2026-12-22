@@ -494,7 +494,7 @@
     React.useEffect(() => jobFeed.listen((now) => {
       const ids = new Set(now.map((job) => job.id));
       const ended = [...seen.current].filter(([id]) => !ids.has(id)).map(([, description]) => description);
-      if (ended.length) heard.current(ended);
+      if (ended.length) heard.current?.(ended);
       seen.current = new Map(now.map((job) => [job.id, String(job.description)]));
       setJobs(now);
     }), []);
