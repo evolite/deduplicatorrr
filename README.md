@@ -4,8 +4,7 @@
 
 <p align="center">
 <a href="https://github.com/evolite/deduplicatorrr/actions/workflows/check.yml"><img src="https://github.com/evolite/deduplicatorrr/actions/workflows/check.yml/badge.svg" alt="Check"></a>
-<a href="https://github.com/evolite/deduplicatorrr/blob/HEAD/.github/dependabot.yml"><img src="https://img.shields.io/badge/Dependabot-enabled-brightgreen?logo=dependabot" alt="Dependabot enabled"></a>
-<a href="https://github.com/evolite/deduplicatorrr/blob/main/LICENSE"><img src="https://img.shields.io/github/license/evolite/deduplicatorrr" alt="License"></a>
+<a href="https://scorecard.dev/viewer/?uri=github.com/evolite/deduplicatorrr"><img src="https://api.scorecard.dev/projects/github.com/evolite/deduplicatorrr/badge" alt="OpenSSF Scorecard"></a>
 </p>
 
 <p align="center">Finds the best copies of your content, using machine learning.</p>

@@ -6,14 +6,17 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # the tool-page kit's copy (between the stash-tool-kit markers) must be what StashNet's kit makes now, and
       # deduplicatorrr.js what its parts in deduplicatorrr/page/ make (StashNet's kit/build_page.py)
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: evolite/stashnet
           path: .stashnet
