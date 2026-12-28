@@ -4,6 +4,8 @@
 
 <p align="center">
 <a href="https://scorecard.dev/viewer/?uri=github.com/evolite/deduplicatorrr"><img src="https://api.scorecard.dev/projects/github.com/evolite/deduplicatorrr/badge" alt="OpenSSF Scorecard"></a>
+<a href="https://sonar.slashdir.net/dashboard?id=deduplicatorrr"><img src="https://sonar.slashdir.net/api/project_badges/measure?project=deduplicatorrr&amp;metric=alert_status&amp;token=sqb_973e03198a87671db68e74ebcd730fb6b6a84d5e" alt="Quality gate"></a>
+<a href="https://sonar.slashdir.net/dashboard?id=deduplicatorrr"><img src="https://sonar.slashdir.net/api/project_badges/measure?project=deduplicatorrr&amp;metric=security_rating&amp;token=sqb_973e03198a87671db68e74ebcd730fb6b6a84d5e" alt="Security rating"></a>
 </p>
 
 <p align="center">Finds the best copies of your content, using machine learning.</p>
