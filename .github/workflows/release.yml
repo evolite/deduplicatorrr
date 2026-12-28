@@ -124,3 +124,8 @@ jobs:
           git add index.yml
           git diff --staged --quiet || git commit -m "Update deduplicatorrr to v${VERSION}"
           git push
+
+      - name: Update GitHub plugin index
+        uses: evolite/stash-index/publish@1b1e6f26ccc80d3fb6f97dd8de5362395df5a00a
+        with:
+          key: ${{ secrets.STASH_INDEX_KEY }}
