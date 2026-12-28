@@ -3,7 +3,6 @@
 <h1 align="center">DeDuplicatorrr</h1>
 
 <p align="center">
-<a href="https://github.com/evolite/deduplicatorrr/actions/workflows/check.yml"><img src="https://github.com/evolite/deduplicatorrr/actions/workflows/check.yml/badge.svg" alt="Check"></a>
 <a href="https://scorecard.dev/viewer/?uri=github.com/evolite/deduplicatorrr"><img src="https://api.scorecard.dev/projects/github.com/evolite/deduplicatorrr/badge" alt="OpenSSF Scorecard"></a>
 </p>
 
