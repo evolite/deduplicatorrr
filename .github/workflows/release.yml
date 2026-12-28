@@ -44,6 +44,8 @@ jobs:
               *) patch=$((patch + 1)) ;;
             esac
             tag="v$major.$minor.$patch"
+            awk -v head="## [${tag#v}]" 'index($0, head) == 1 { f = 1; next } f && /^## / { exit } f' RELEASE_NOTES.md > "$RUNNER_TEMP/notes.md"
+            grep -q '^### Highlights' "$RUNNER_TEMP/notes.md" || { echo "::error::RELEASE_NOTES.md needs a '## [${tag#v}]' section with '### Highlights'"; exit 1; }
             git tag "$tag" && git push origin "$tag"
           else
             tag="$GITHUB_REF_NAME"
@@ -101,9 +103,16 @@ jobs:
         run: |
           cp "$BUNDLE" deduplicatorrr.zip.intoto.jsonl
           gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
-          gh release create "$RELEASE_TAG" deduplicatorrr.zip deduplicatorrr.zip.intoto.jsonl --title "$RELEASE_TAG" --generate-notes
+          gh release create "$RELEASE_TAG" deduplicatorrr.zip deduplicatorrr.zip.intoto.jsonl --title "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes
 
-      - name: Update pages index
+      - name: Update GitHub plugin index
+        uses: evolite/stash-index/publish@1b1e6f26ccc80d3fb6f97dd8de5362395df5a00a
+        with:
+          key: ${{ secrets.STASH_INDEX_KEY }}
+
+      - name: Update Codeberg plugin index
+        id: codeberg
+        continue-on-error: true
         env:
           VERSION: ${{ steps.ver.outputs.version }}
           HASH: ${{ steps.zip.outputs.hash }}
@@ -125,7 +134,6 @@ jobs:
           git diff --staged --quiet || git commit -m "Update deduplicatorrr to v${VERSION}"
           git push
 
-      - name: Update GitHub plugin index
-        uses: evolite/stash-index/publish@1b1e6f26ccc80d3fb6f97dd8de5362395df5a00a
-        with:
-          key: ${{ secrets.STASH_INDEX_KEY }}
+      - name: Note a skipped Codeberg update
+        if: ${{ steps.codeberg.outcome == 'failure' }}
+        run: echo "::warning::The release is out, but the Codeberg index was not updated."
