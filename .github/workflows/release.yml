@@ -21,119 +21,18 @@ jobs:
       contents: write # push the version bump, tag and create the release
       id-token: write # sign the build provenance
       attestations: write # store it
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          ref: main
-
-      - name: Parse version
-        id: ver
-        env:
-          BUMP: ${{ inputs.bump }}
-        run: |
-          # "Run workflow" raises the last version by the part chosen and tags it; a pushed tag is used as it is
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
-            last=$(git tag --list 'v*.*.*' --sort=-v:refname | head -1)
-            IFS=. read -r major minor patch <<< "${last:-v0.0.0}"
-            major=${major#v}
-            case "$BUMP" in
-              major) major=$((major + 1)); minor=0; patch=0 ;;
-              minor) minor=$((minor + 1)); patch=0 ;;
-              *) patch=$((patch + 1)) ;;
-            esac
-            tag="v$major.$minor.$patch"
-            awk -v head="## [${tag#v}]" 'index($0, head) == 1 { f = 1; next } f && /^## / { exit } f' RELEASE_NOTES.md > "$RUNNER_TEMP/notes.md"
-            grep -q '^### Highlights' "$RUNNER_TEMP/notes.md" || { echo "::error::RELEASE_NOTES.md needs a '## [${tag#v}]' section with '### Highlights'"; exit 1; }
-            git tag "$tag" && git push origin "$tag"
-          else
-            tag="$GITHUB_REF_NAME"
-          fi
-          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
-          echo "version=${tag#v}" >> $GITHUB_OUTPUT
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: evolite/stashnet
-          path: .stashnet
-          sparse-checkout: kit
-      - name: Check
-        run: |
-          node --check deduplicatorrr/deduplicatorrr.js
-          python3 .stashnet/kit/sync.py --js deduplicatorrr/page/core.js --css deduplicatorrr/deduplicatorrr.css --prefix dupr --var dupr --client deduplicatorrr/page/core.js --check
-          python3 .stashnet/kit/build_page.py deduplicatorrr/deduplicatorrr.js --check
-          python3 .stashnet/kit/file_limits.py
-          rm -rf .stashnet
-
-      - name: Bump version
-        run: |
-          VERSION="${{ steps.ver.outputs.version }}"
-          sed -i "s/^version: .*/version: $VERSION/" deduplicatorrr/deduplicatorrr.yml
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git config user.name "github-actions[bot]"
-          git add deduplicatorrr/deduplicatorrr.yml
-          git diff --staged --quiet || git commit -m "chore(release): bump version to $VERSION"
-          git push origin HEAD:main
-
-      - name: Create zip
-        id: zip
-        run: |
-          python3 -c "
-          import zipfile, os
-          with zipfile.ZipFile('deduplicatorrr.zip', 'w', zipfile.ZIP_DEFLATED) as zf:
-              # page/ holds the parts deduplicatorrr.js is built from; Stash loads only deduplicatorrr.js
-              for f in sorted(os.listdir('deduplicatorrr')):
-                  if os.path.isfile(os.path.join('deduplicatorrr', f)):
-                      zf.write(os.path.join('deduplicatorrr', f))
-          "
-          echo "hash=$(sha256sum deduplicatorrr.zip | cut -d' ' -f1)" >> $GITHUB_OUTPUT
-
-      # Signed proof that this zip was built here from this repo: gh attestation verify deduplicatorrr.zip -R evolite/deduplicatorrr
-      - name: Attest build provenance
-        id: attest
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: deduplicatorrr.zip
-
-      - name: Create GitHub release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
-        run: |
-          cp "$BUNDLE" deduplicatorrr.zip.intoto.jsonl
-          gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
-          gh release create "$RELEASE_TAG" deduplicatorrr.zip deduplicatorrr.zip.intoto.jsonl --title "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes
-
-      - name: Update GitHub plugin index
-        uses: evolite/stash-index/publish@1b1e6f26ccc80d3fb6f97dd8de5362395df5a00a
-        with:
-          key: ${{ secrets.STASH_INDEX_KEY }}
-
-      - name: Update Codeberg plugin index
-        id: codeberg
-        continue-on-error: true
-        env:
-          VERSION: ${{ steps.ver.outputs.version }}
-          HASH: ${{ steps.zip.outputs.hash }}
-          TAG: ${{ env.RELEASE_TAG }}
-          CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
-          PLUGIN_ID: deduplicatorrr
-          OLD_IDS: duplicatorrr
-          PLUGIN_NAME: DeDuplicatorrr
-          PLUGIN_DESCRIPTION: Finds the best copies of your content, using machine learning (needs StashNet)
-        run: |
-          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git config --global user.name "github-actions[bot]"
-          git clone "https://surging9143:${CODEBERG_TOKEN}@codeberg.org/surging9143/pages.git" /tmp/pages
-          export DATE=$(date +"%Y-%m-%d %H:%M:%S")
-          export URL="https://github.com/evolite/deduplicatorrr/releases/download/${TAG}/deduplicatorrr.zip"
-          python3 .github/update_pages.py
-          cd /tmp/pages
-          git add index.yml
-          git diff --staged --quiet || git commit -m "Update deduplicatorrr to v${VERSION}"
-          git push
-
-      - name: Note a skipped Codeberg update
-        if: ${{ steps.codeberg.outcome == 'failure' }}
-        run: echo "::warning::The release is out, but the Codeberg index was not updated."
+    uses: evolite/stash-index/.github/workflows/plugin-release.yml@2dfb1ff46a89555a149eda00c1ba553182d5c983 # main
+    with:
+      id: "deduplicatorrr"
+      name: "DeDuplicatorrr"
+      description: "Finds the best copies of your content, using machine learning (needs StashNet)"
+      bump: ${{ inputs.bump }}
+      stashnet_kit: true
+      check: |
+        node --check deduplicatorrr/deduplicatorrr.js
+        python3 .stashnet/kit/sync.py --js deduplicatorrr/page/core.js --css deduplicatorrr/deduplicatorrr.css --prefix dupr --var dupr --client deduplicatorrr/page/core.js --check
+        python3 .stashnet/kit/build_page.py deduplicatorrr/deduplicatorrr.js --check
+        python3 .stashnet/kit/file_limits.py
+    secrets:
+      codeberg_token: ${{ secrets.CODEBERG_TOKEN }}
+      index_key: ${{ secrets.STASH_INDEX_KEY }}
