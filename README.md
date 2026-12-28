@@ -4,7 +4,7 @@
 
 <p align="center">
 <a href="https://github.com/evolite/deduplicatorrr/actions/workflows/check.yml"><img src="https://github.com/evolite/deduplicatorrr/actions/workflows/check.yml/badge.svg" alt="Check"></a>
-<a href="https://github.com/evolite/deduplicatorrr/network/updates"><img src="https://img.shields.io/badge/Dependabot-enabled-brightgreen?logo=dependabot" alt="Dependabot enabled"></a>
+<a href="https://github.com/evolite/deduplicatorrr/blob/HEAD/.github/dependabot.yml"><img src="https://img.shields.io/badge/Dependabot-enabled-brightgreen?logo=dependabot" alt="Dependabot enabled"></a>
 <a href="https://github.com/evolite/deduplicatorrr/blob/main/LICENSE"><img src="https://img.shields.io/github/license/evolite/deduplicatorrr" alt="License"></a>
 </p>
 
