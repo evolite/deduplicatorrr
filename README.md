@@ -8,4 +8,4 @@ DeDuplicatorrr asks [StashNet](https://github.com/evolite/stashnet) which videos
 
 **Get started:** in Stash, open **Settings → Plugins → Available Plugins**, add the source `https://surging9143.codeberg.page/index.yml` and install **DeDuplicatorrr**. Open it from **Settings → Tools → DeDuplicatorrr**. It needs [StashNet](https://github.com/evolite/stashnet), from the same source, with **Visual search** on.
 
-DeDuplicatorrr is [MIT licensed](LICENSE).
+DeDuplicatorrr is [GPL-3.0 licensed](LICENSE).
